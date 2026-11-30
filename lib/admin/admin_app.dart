@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../shared/aiot_server.dart';
 import '../shared/restaurant.dart';
 import 'admin_store.dart';
 import 'admin_theme.dart';
@@ -10,6 +11,7 @@ import 'pages/overview_page.dart';
 import 'pages/restaurants_page.dart';
 import 'pages/sensors_page.dart';
 import 'pages/stats_page.dart';
+import 'widgets/common.dart';
 
 /// PC용 관리자 대시보드 (캠퍼스 식당 혼잡도 관리)
 class AdminApp extends StatefulWidget {
@@ -21,6 +23,21 @@ class AdminApp extends StatefulWidget {
 
 class _AdminAppState extends State<AdminApp> {
   ThemeMode _mode = ThemeMode.light;
+
+  @override
+  void initState() {
+    super.initState();
+    // 센서룸 서버와 동기화: 혼잡도 · 메뉴 · AI 설정 3초마다, 활동 로그는 새 이벤트가 생기면, 통계는 1분마다
+    AiotServer.instance.start(role: 'admin');
+    AdminStore.instance.start();
+  }
+
+  @override
+  void dispose() {
+    AdminStore.instance.stop();
+    AiotServer.instance.stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +118,7 @@ class _AdminShellState extends State<AdminShell> {
                 ),
                 Expanded(
                   child: ListenableBuilder(
-                    listenable: Listenable.merge([RestaurantStore.instance, AdminStore.instance]),
+                    listenable: Listenable.merge([RestaurantStore.instance, AdminStore.instance, AiotServer.instance]),
                     builder: (context, _) => SingleChildScrollView(
                       padding: EdgeInsets.all(wide ? 32 : 16),
                       child: Align(
@@ -209,7 +226,8 @@ class _Sidebar extends StatelessWidget {
               child: ListenableBuilder(
                 listenable: a,
                 builder: (context, _) {
-                  final allOk = a.onlineSensors == a.sensors.length;
+                  final total = a.devices.length, online = a.onlineDevices;
+                  final allOk = online == total;
                   return Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(color: t.canvas, borderRadius: BorderRadius.circular(12)),
@@ -222,11 +240,11 @@ class _Sidebar extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '센서 ${a.onlineSensors}/${a.sensors.length} 연결',
+                                '장치 $online/$total 연결',
                                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: t.text),
                               ),
                               Text(
-                                allOk ? '모두 정상' : '${a.sensors.length - a.onlineSensors}개 연결 끊김',
+                                !a.serverOnline ? '서버 연결 확인 중' : (allOk ? '모두 정상' : '${total - online}개 신호 없음'),
                                 style: TextStyle(fontSize: 11.5, color: t.textMuted),
                               ),
                             ],
@@ -295,6 +313,30 @@ class _TopBar extends StatelessWidget {
               ),
             ),
           ),
+          if (MediaQuery.sizeOf(context).width > 420) ...[
+            const SizedBox(width: 10),
+            ListenableBuilder(
+              listenable: AiotServer.instance,
+              builder: (context, _) {
+                final s = AiotServer.instance;
+                final (label, color) = switch (s.conn) {
+                  SpyConn.online => ('서버 연결됨', AdminTokens.good),
+                  SpyConn.connecting => ('연결 중', AdminTokens.warning),
+                  SpyConn.error => ('서버 끊김', AdminTokens.critical),
+                };
+                return Tooltip(
+                  message: '센서룸 서버 $kAiotApi${s.syncedAt == null ? '' : '\n마지막 동기화 ${timeAgo(s.syncedAt!)}'}',
+                  child: MediaQuery.sizeOf(context).width > 560
+                      ? StatusBadge(
+                          label: label,
+                          color: color,
+                          icon: s.conn == SpyConn.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                        )
+                      : Icon(s.conn == SpyConn.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, size: 20, color: color),
+                );
+              },
+            ),
+          ],
           const Spacer(),
           if (MediaQuery.sizeOf(context).width > 480)
             IconButton(

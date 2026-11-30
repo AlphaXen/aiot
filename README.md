@@ -63,7 +63,16 @@ cd deploy\admin;  vercel --prod; cd ..\..   # (예: aiot-console)
 
 ## 데이터에 대해
 
-지금은 `lib/shared/home_store.dart`의 **샘플 데이터**로 동작하고, 상태는 각 앱의 브라우저 메모리에만 있습니다.
-즉 모바일에서 전등을 꺼도 관리자 대시보드에는 반영되지 않습니다. 실제 기기와 연결하려면
-`HomeStore`의 메서드(`togglePower`, `setLevel` 등) 안에서 백엔드(MQTT 브로커, Firebase, Supabase, 자체 REST API 등)를
-호출하도록 바꾸면 두 앱이 같은 데이터를 보게 됩니다.
+사용자 앱 · 관리자 대시보드 · 센서룸 테스터(AlphaXen/aiot_server)는 모두 같은 서버
+(`lib/shared/aiot_server.dart`의 `kAiotApi`, 기본 Railway)를 3초마다 읽고 씁니다.
+
+| 관리자 대시보드 | 서버 | 반영되는 곳 |
+|---|---|---|
+| 식당 · 혼잡도: 인원 보정 | `set_count` 액션 | 사용자 앱 혼잡도 · 테스터 인원 |
+| 메뉴 관리: 추가 · 수정 · 삭제 · 품절 | `PUT /api/admin/menus/:id` | 사용자 앱 식당 상세 '오늘의 메뉴' |
+| IoT 센서: 환기 켜기 · 끄기, 환경 센서 값 고정 | `vent_on/off` · `sensor_set` | 테스터 화면 · 사용자 앱 '공부 공간' |
+| AI 추천 설정 | `PUT /api/admin/ai` | 사용자 앱 '내 위치로 추천받기' |
+| 대시보드 · 활동 로그 | `/api/events` | 테스터 입·퇴실 · 몰카, 사용자 앱 추천 · 몰카 수거 |
+| 이용 통계 | `/api/stats` | 입실 기록 · 1분 단위 인원 기록 · AI 추천 기록 |
+
+로컬 서버로 테스트: `flutter run -d chrome -t lib/main_admin.dart --dart-define=AIOT_API=http://localhost:3000`

@@ -20,9 +20,14 @@ class AiSettingsPage extends StatelessWidget {
     final ranking = st.ranking(from);
     final pick = st.recommend(from);
 
+    Future<void> save(String summary) async {
+      final err = await st.saveAiSettings(summary);
+      if (context.mounted) toast(context, err == null ? '$summary · 사용자 앱 추천에 반영됐어요' : '저장하지 못했어요 · $err');
+    }
+
     void setFixed(String? id) {
       st.updateAiSettings(fixedId: id);
-      a.log(AdminLog(LogLevel.info, 'AI 추천', id == null ? '자동 추천 모드로 변경' : '추천 고정: ${st.byId(id).name}', actor: AdminStore.adminName));
+      save(id == null ? '자동 추천 모드' : '추천 고정: ${st.byId(id).name}');
     }
 
     return Column(
@@ -44,7 +49,7 @@ class AiSettingsPage extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '개발 단계: 서버 연동 전이라 여기서 바꾼 설정은 이 화면의 미리보기에만 적용됩니다. 배포된 사용자 앱은 오렌지식당 고정으로 동작합니다.',
+                  '여기서 바꾼 설정은 서버에 저장되어 사용자 앱 "내 위치로 추천받기"에 몇 초 안에 반영됩니다. 추천 횟수는 사용자 앱에서 추천을 받을 때마다 집계됩니다.',
                   style: TextStyle(fontSize: 13, color: t.textSub),
                 ),
               ),
@@ -97,7 +102,9 @@ class AiSettingsPage extends StatelessWidget {
                             value: st.congestionWeight,
                             divisions: 10,
                             label: '혼잡도 ${(st.congestionWeight * 100).round()}%',
+                            onChangeStart: (_) => st.holdAi = true,
                             onChanged: (v) => st.updateAiSettings(weight: v),
+                            onChangeEnd: (v) => save('혼잡도 비중 ${(v * 100).round()}%'),
                           ),
                         ),
                         Text('혼잡도 우선', style: TextStyle(fontSize: 13, color: t.textMuted)),
@@ -115,7 +122,9 @@ class AiSettingsPage extends StatelessWidget {
                       max: 2000,
                       divisions: 18,
                       label: '${st.maxDistanceMeters.round()}m',
+                      onChangeStart: (_) => st.holdAi = true,
                       onChanged: (v) => st.updateAiSettings(maxDistance: v),
+                      onChangeEnd: (v) => save('최대 거리 ${v.round()}m'),
                     ),
                     Text(
                       '${st.maxDistanceMeters.round()}m 이상은 거리 점수 최하 (도보 약 ${(st.maxDistanceMeters / 67).ceil()}분)',
@@ -209,7 +218,7 @@ class AiSettingsPage extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.w700, color: t.text),
                 ),
                 const SizedBox(height: 10),
-                BarChart(values: a.weeklyAiRequests, labels: last7DayLabels(), unit: '회', height: 170),
+                BarChart(values: a.weeklyAiRequests, labels: a.dayLabels, unit: '회', height: 170),
               ],
             ),
           ),

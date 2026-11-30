@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/restaurant.dart';
-import '../admin_store.dart';
 import '../admin_theme.dart';
 import '../widgets/common.dart';
 
@@ -165,7 +164,10 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('센서 오작동이나 행사 등으로 값이 맞지 않을 때 좌석 사용 수를 직접 입력합니다.', style: TextStyle(color: t.textMuted, fontSize: 13)),
+                  Text(
+                    '센서 오작동이나 행사 등으로 값이 맞지 않을 때 인원을 직접 맞춥니다. 서버에 저장되어 사용자 앱과 센서룸 테스터에도 바로 반영됩니다.',
+                    style: TextStyle(color: t.textMuted, fontSize: 13),
+                  ),
                   const SizedBox(height: 20),
                   Row(
                     children: [
@@ -178,25 +180,33 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
                     ],
                   ),
                   Slider(
-                    value: value,
-                    max: r.seats.toDouble(),
-                    divisions: r.seats,
+                    value: value.clamp(0, r.seats + 10.0),
+                    max: r.seats + 10.0,
+                    divisions: r.seats + 10,
                     activeColor: level.color,
                     onChanged: (v) => setState(() => value = v),
                   ),
-                  Text('사용률 ${(value / r.seats * 100).round()}%', style: TextStyle(color: t.textMuted, fontSize: 12.5)),
+                  Text(
+                    '사용률 ${(value / r.seats * 100).round()}%${value > r.seats ? ' · 정원 초과' : ''}',
+                    style: TextStyle(color: t.textMuted, fontSize: 12.5),
+                  ),
                 ],
               ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
               FilledButton(
-                onPressed: () {
-                  RestaurantStore.instance.setOccupied(r, value.round());
-                  AdminStore.instance.log(
-                    AdminLog(LogLevel.info, r.name, '좌석 사용 수 수동 보정 → ${value.round()}석 (${level.label})', actor: AdminStore.adminName),
-                  );
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
                   Navigator.pop(context);
+                  final err = await RestaurantStore.instance.setOccupied(r, value.round());
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(err == null ? '${r.name} 인원을 ${value.round()}명으로 맞췄어요 (${level.label})' : '저장하지 못했어요 · $err'),
+                      behavior: SnackBarBehavior.floating,
+                      width: 420,
+                    ),
+                  );
                 },
                 child: const Text('적용'),
               ),

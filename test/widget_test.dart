@@ -83,12 +83,24 @@ void main() {
     }
   });
 
-  testWidgets('관리자: 품절 처리가 공유 데이터에 반영', (tester) async {
+  test('관리자가 서버에 저장한 메뉴 · AI 설정이 사용자 앱 데이터에 반영', () {
     final st = RestaurantStore.instance;
-    final m = st.byId('orange').menus.first;
-    st.updateMenu(m, soldOut: true);
-    expect(m.soldOut, isTrue);
-    st.updateMenu(m, soldOut: false);
+    final before = st.byId('student').menus;
+    final menus = [MenuItem('김치찌개', 5000, tag: '신메뉴'), MenuItem('라면', 3000, soldOut: true)];
+    st.applyConfig(
+      menus: {'nyburger': menus},
+      ai: const AiSettings(fixedRecommendId: 'faculty', congestionWeight: 0.3, maxDistanceMeters: 1200),
+    );
+    expect(st.byId('nyburger').menus, menus);
+    expect(st.byId('nyburger').menus.last.soldOut, isTrue);
+    expect(st.byId('student').menus, before, reason: '서버에 없는 식당은 기본 메뉴 유지');
+    expect(st.recommend(RestaurantStore.campusCenter).id, 'faculty');
+    expect((st.congestionWeight, st.maxDistanceMeters), (0.3, 1200));
+
+    // 메뉴 JSON 왕복
+    expect(MenuItem.fromJson(menus.first.toJson()), menus.first);
+
+    st.applyConfig(ai: const AiSettings(fixedRecommendId: 'orange'));
   });
 
   test('AI 추천: 고정 해제 시 점수 기반 선택', () {

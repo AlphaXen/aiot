@@ -12,12 +12,16 @@ class OverviewPage extends StatelessWidget {
   final void Function(int index) onNavigate;
 
   /// 좌석 수로 가중한 캠퍼스 전체 시간대별 평균 이용률
+  /// 서버에 쌓인 1분 단위 인원 기록 기준 (기록이 없는 식당은 기본 패턴). 영업 시간 10~20시 + 기록이 있는 시간.
   static Map<int, double> campusHourly(List<Restaurant> rs) {
+    final a = AdminStore.instance;
+    final byR = {for (final r in rs) r: a.hourlyOf(r)};
+    final hours = {for (var h = 10; h <= 20; h++) h, for (final m in byR.values) ...m.keys}.toList()..sort();
     final out = <int, double>{};
-    for (var h = 10; h <= 20; h++) {
+    for (final h in hours) {
       var sum = 0.0, seats = 0;
       for (final r in rs) {
-        final v = r.hourly[h];
+        final v = byR[r]![h];
         if (v == null) continue;
         sum += v * r.seats;
         seats += r.seats;
@@ -36,10 +40,13 @@ class OverviewPage extends StatelessWidget {
     final rs = st.restaurants;
     final open = rs.where((r) => r.isOpenAt(now)).length;
     final veryBusy = rs.where((r) => r.congestion == Congestion.veryBusy).toList();
-    final offline = a.sensors.where((s) => !s.online).toList();
-    final lowBattery = a.sensors.where((s) => (s.battery ?? 100) < 20).toList();
-    final aiToday = a.weeklyAiRequests.last;
-    final aiYesterday = a.weeklyAiRequests[a.weeklyAiRequests.length - 2];
+    final alerts = a.alerts;
+    final devices = a.devices;
+    final offline = devices.where((d) => !d.online).toList();
+    final ai = a.weeklyAiRequests.length >= 2 ? a.weeklyAiRequests : const [0.0, 0.0];
+    final aiToday = ai.last;
+    final aiYesterday = ai[ai.length - 2];
+    final activity = a.logs.where((l) => l.category != LogCategory.people).take(6).toList();
     final aiDiff = aiYesterday == 0 ? 0 : ((aiToday - aiYesterday) / aiYesterday * 100).round();
     final hourly = campusHourly(rs);
     final hours = hourly.keys.toList();
@@ -96,14 +103,14 @@ class OverviewPage extends StatelessWidget {
               footnote: Text('어제 대비 ${aiDiff >= 0 ? '+' : ''}$aiDiff%', style: TextStyle(fontSize: 12.5, color: t.textMuted)),
             ),
             StatTile(
-              label: 'IoT 센서',
-              value: '${a.onlineSensors}',
-              unit: '/ ${a.sensors.length}',
+              label: 'IoT 장치',
+              value: '${devices.length - offline.length}',
+              unit: '/ ${devices.length}',
               icon: Icons.sensors_rounded,
               iconColor: offline.isEmpty ? AdminTokens.good : AdminTokens.critical,
               footnote: offline.isEmpty
                   ? const StatusBadge(label: '모두 연결됨', color: AdminTokens.good, icon: Icons.check_circle_rounded)
-                  : StatusBadge(label: '연결 끊김 ${offline.length}개', color: AdminTokens.critical, icon: Icons.cancel_rounded),
+                  : StatusBadge(label: '신호 없음 ${offline.length}개', color: AdminTokens.critical, icon: Icons.cancel_rounded),
             ),
           ],
         ),
@@ -111,7 +118,7 @@ class OverviewPage extends StatelessWidget {
         TwoCol(
           left: Panel(
             title: '식당별 실시간 혼잡도',
-            subtitle: '좌석 센서 · 출입 카운터 기준',
+            subtitle: '센서룸 출입 카운터 실시간 인원 (3초마다 갱신)',
             trailing: TextButton(onPressed: () => onNavigate(AdminNav.restaurants), child: const Text('관리')),
             child: Column(
               children: [
@@ -126,30 +133,20 @@ class OverviewPage extends StatelessWidget {
             subtitle: '조치가 필요한 항목',
             child: Column(
               children: [
-                for (final r in veryBusy)
+                for (final al in alerts)
                   AlertRow(
-                    icon: Icons.groups_rounded,
-                    color: AdminTokens.critical,
-                    title: '${r.name} 매우 혼잡',
-                    detail: '좌석 ${(r.ratio * 100).round()}% · 예상 대기 ${r.waitMinutes}분',
+                    icon: al.icon,
+                    color: al.level == LogLevel.error ? AdminTokens.critical : AdminTokens.warning,
+                    title: al.title,
+                    detail: al.detail,
+                    action: al.restaurant == null
+                        ? null
+                        : TextButton(
+                            onPressed: () => onNavigate(al.icon == Icons.groups_rounded ? AdminNav.restaurants : AdminNav.sensors),
+                            child: const Text('보기'),
+                          ),
                   ),
-                for (final s in offline)
-                  AlertRow(
-                    icon: Icons.wifi_off_rounded,
-                    color: AdminTokens.critical,
-                    title: s.name,
-                    detail: '연결 끊김 · ${timeAgo(s.lastSeen)}',
-                    action: TextButton(onPressed: () => a.reconnect(s), child: const Text('재연결')),
-                  ),
-                for (final s in lowBattery)
-                  AlertRow(
-                    icon: Icons.battery_alert_rounded,
-                    color: AdminTokens.warning,
-                    title: s.name,
-                    detail: '배터리 ${s.battery}%',
-                    action: TextButton(onPressed: () => onNavigate(AdminNav.sensors), child: const Text('보기')),
-                  ),
-                if (veryBusy.isEmpty && offline.isEmpty && lowBattery.isEmpty)
+                if (alerts.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text('모든 항목이 정상입니다', style: TextStyle(color: t.textMuted)),
@@ -162,7 +159,7 @@ class OverviewPage extends StatelessWidget {
         TwoCol(
           left: Panel(
             title: '시간대별 평균 이용률',
-            subtitle: '캠퍼스 전체 · 좌석 수 가중 평균 (%)',
+            subtitle: a.hasLiveHourly ? '캠퍼스 전체 · 최근 7일 서버 기록 · 좌석 수 가중 평균 (%)' : '캠퍼스 전체 · 기록 수집 중 (기본 패턴 표시) (%)',
             child: BarChart(
               values: [for (final h in hours) hourly[h]! * 100],
               labels: [for (final h in hours) '$h시'],
@@ -174,7 +171,7 @@ class OverviewPage extends StatelessWidget {
           ),
           right: Panel(
             title: 'AI 추천 현황',
-            subtitle: '오늘 추천된 식당',
+            subtitle: '오늘 사용자 앱에서 추천된 식당',
             trailing: TextButton(onPressed: () => onNavigate(AdminNav.ai), child: const Text('설정')),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -190,7 +187,7 @@ class OverviewPage extends StatelessWidget {
                       (
                         r.name,
                         r.icon as IconData?,
-                        fixed == null ? (aiToday * (1 - r.ratio) / 2).roundToDouble() : (r == fixed ? aiToday : 0.0),
+                        (a.aiToday[r.id] ?? 0).toDouble(),
                       ),
                   ],
                 ),
@@ -206,7 +203,12 @@ class OverviewPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
             child: Column(
               children: [
-                for (final l in a.logs.take(6))
+                if (activity.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(a.logsLoaded ? '아직 기록이 없습니다' : '서버에서 기록을 불러오는 중…', style: TextStyle(color: t.textMuted)),
+                  ),
+                for (final l in activity)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Row(
@@ -241,7 +243,7 @@ class OverviewPage extends StatelessWidget {
             title: '오늘 방문자',
             subtitle: '출입 카운터 누적 (명)',
             trailing: TextButton(onPressed: () => onNavigate(AdminNav.stats), child: const Text('통계')),
-            child: HorizontalBars(unit: '명', items: [for (final r in rs) (r.name, r.icon as IconData?, a.weeklyVisitors[r.id]!.last)]),
+            child: HorizontalBars(unit: '명', items: [for (final r in rs) (r.name, r.icon as IconData?, a.visitorsOf(r.id).last)]),
           ),
         ),
       ],

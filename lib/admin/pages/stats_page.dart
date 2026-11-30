@@ -23,11 +23,11 @@ class _StatsPageState extends State<StatsPage> {
     final st = RestaurantStore.instance;
     final a = AdminStore.instance;
     final rs = st.restaurants;
-    final labels = last7DayLabels();
+    final labels = a.dayLabels;
     final now = DateTime.now().hour;
 
-    final weekly = _id == 'all' ? List.generate(7, (i) => rs.fold(0.0, (s, r) => s + a.weeklyVisitors[r.id]![i])) : a.weeklyVisitors[_id]!;
-    final hourly = _id == 'all' ? OverviewPage.campusHourly(rs) : st.byId(_id).hourly;
+    final weekly = _id == 'all' ? List.generate(7, (i) => rs.fold(0.0, (s, r) => s + a.visitorsOf(r.id)[i])) : a.visitorsOf(_id);
+    final hourly = _id == 'all' ? OverviewPage.campusHourly(rs) : a.hourlyOf(st.byId(_id));
     final hours = hourly.keys.toList()..sort();
     final weekTotal = weekly.fold(0.0, (s, v) => s + v);
     final selectedName = _id == 'all' ? '전체 식당' : st.byId(_id).name;
@@ -37,8 +37,16 @@ class _StatsPageState extends State<StatsPage> {
       children: [
         PageHeader(
           title: '이용 통계',
-          description: '출입 카운터와 좌석 센서로 집계한 방문자 · 혼잡 패턴',
+          description: a.statsError ??
+              (a.statsLoaded
+                  ? '센서룸 서버의 입실 기록 · 1분 단위 인원 기록으로 집계 (1분마다 갱신)${a.hasLiveHourly ? '' : ' · 시간대별 이용률은 기록이 쌓이기 전까지 기본 패턴 표시'}'
+                  : '서버에서 통계를 불러오는 중…'),
           actions: [
+            OutlinedButton.icon(
+              onPressed: a.loadStats,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('새로고침'),
+            ),
             FilterDropdown<String>(
               label: '식당',
               value: _id,
@@ -64,7 +72,7 @@ class _StatsPageState extends State<StatsPage> {
               value: '${_peak(hourly)}시',
               icon: Icons.schedule_rounded,
               iconColor: AdminTokens.critical,
-              footnote: Text('평균 이용률 ${(hourly[_peak(hourly)]! * 100).round()}%', style: TextStyle(fontSize: 12.5, color: t.textMuted)),
+              footnote: Text('평균 이용률 ${((hourly[_peak(hourly)] ?? 0) * 100).round()}%', style: TextStyle(fontSize: 12.5, color: t.textMuted)),
             ),
           ],
         ),
@@ -101,7 +109,7 @@ class _StatsPageState extends State<StatsPage> {
               rows: [
                 for (final r in rs)
                   () {
-                    final w = a.weeklyVisitors[r.id]!;
+                    final w = a.visitorsOf(r.id);
                     final total = w.fold(0.0, (s, v) => s + v);
                     return [
                       Row(
@@ -119,7 +127,7 @@ class _StatsPageState extends State<StatsPage> {
                       Text('${w.last.round()}명', style: TextStyle(color: t.text, fontSize: 13)),
                       Text('${total.round()}명', style: TextStyle(color: t.text, fontSize: 13)),
                       Text('${(total / 7).round()}명', style: TextStyle(color: t.textSub, fontSize: 13)),
-                      Text('${_peak(r.hourly)}시', style: TextStyle(color: t.textSub, fontSize: 13)),
+                      Text('${_peak(a.hourlyOf(r))}시', style: TextStyle(color: t.textSub, fontSize: 13)),
                       Text('${r.seats}석', style: TextStyle(color: t.textSub, fontSize: 13)),
                       CongestionBadge(r.congestion),
                     ];
@@ -132,5 +140,5 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
-  static int _peak(Map<int, double> m) => m.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+  static int _peak(Map<int, double> m) => m.isEmpty ? 12 : m.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
 }

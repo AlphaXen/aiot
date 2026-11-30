@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
@@ -31,13 +33,63 @@ enum Congestion {
 }
 
 class MenuItem {
-  MenuItem(this.name, this.price, {this.tag});
-  String name;
-  int price;
-  String? tag;
+  MenuItem(this.name, this.price, {this.tag, this.soldOut = false});
+  final String name;
+  final int price;
+  final String? tag;
 
   /// 품절 여부 (관리자 화면에서 변경)
-  bool soldOut = false;
+  final bool soldOut;
+
+  MenuItem copyWith({String? name, int? price, Object? tag = _keep, bool? soldOut}) => MenuItem(
+    name ?? this.name,
+    price ?? this.price,
+    tag: tag == _keep ? this.tag : tag as String?,
+    soldOut: soldOut ?? this.soldOut,
+  );
+
+  Map<String, Object?> toJson() => {'name': name, 'price': price, 'tag': tag, 'soldOut': soldOut};
+
+  static MenuItem fromJson(Object? j) {
+    final m = j is Map ? j : const {};
+    return MenuItem(
+      m['name'] as String? ?? '',
+      (m['price'] as num?)?.toInt() ?? 0,
+      tag: m['tag'] as String?,
+      soldOut: m['soldOut'] == true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MenuItem && other.name == name && other.price == price && other.tag == tag && other.soldOut == soldOut;
+
+  @override
+  int get hashCode => Object.hash(name, price, tag, soldOut);
+}
+
+/// 관리자 'AI 추천 설정' (서버 config.ai)
+class AiSettings {
+  const AiSettings({this.fixedRecommendId, this.congestionWeight = 0.6, this.maxDistanceMeters = 800});
+
+  /// 개발 단계: 추천 결과를 이 식당으로 고정 (null 이면 점수 계산 사용)
+  final String? fixedRecommendId;
+
+  /// 점수 계산에서 혼잡도 비중 (0~1, 나머지는 거리)
+  final double congestionWeight;
+
+  /// 이 거리(m) 이상은 거리 점수 최하
+  final double maxDistanceMeters;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AiSettings &&
+      other.fixedRecommendId == fixedRecommendId &&
+      other.congestionWeight == congestionWeight &&
+      other.maxDistanceMeters == maxDistanceMeters;
+
+  @override
+  int get hashCode => Object.hash(fixedRecommendId, congestionWeight, maxDistanceMeters);
 }
 
 class Restaurant {
@@ -76,7 +128,8 @@ class Restaurant {
 
   /// 현재 인원. 테스터에서 정원보다 10명까지 더 들어올 수 있어 seats를 넘을 수 있습니다.
   int occupied;
-  final List<MenuItem> menus;
+  /// 오늘의 메뉴. 관리자가 한 번이라도 저장하면 서버(config.menus) 값으로 덮어씁니다.
+  List<MenuItem> menus;
 
   /// 시간대별 평균 혼잡률 (key: 시, value: 0~1)
   final Map<int, double> hourly;
@@ -268,51 +321,91 @@ class RestaurantStore extends ChangeNotifier {
 
   // ---- 관리자 기능 ----
 
-  /// 좌석 사용 수 수동 보정
-  void setOccupied(Restaurant r, int occupied) {
-    r.occupied = occupied.clamp(0, r.seats);
+  /// 서버 config(관리자 설정) 반영 (AiotServer가 호출). [menus]는 앱 식당 id 기준, 없는 식당은 기본 메뉴 유지.
+  void applyConfig({Map<String, List<MenuItem>>? menus, AiSettings? ai}) {
+    var changed = false;
+    if (menus != null) {
+      for (final e in menus.entries) {
+        final i = restaurants.indexWhere((r) => r.id == e.key);
+        if (i < 0 || listEquals(restaurants[i].menus, e.value)) continue;
+        restaurants[i].menus = e.value;
+        changed = true;
+      }
+    }
+    if (ai != null && ai != aiSettings && !holdAi) {
+      aiSettings = ai;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  // ---- 관리자 기능 (서버에 저장 → 사용자 앱 · 테스터에 반영) ----
+  // 화면에는 바로 반영하고, 서버가 거절하면 서버 값으로 되돌립니다. 실패 사유를 돌려주고 성공하면 null.
+
+  /// 좌석 사용 수 수동 보정 (테스터와 같이 정원 + 10명까지)
+  Future<String?> setOccupied(Restaurant r, int occupied) async {
+    r.occupied = occupied.clamp(0, r.seats + 10);
     updatedAt = DateTime.now();
     notifyListeners();
+    final err = await AiotServer.instance.setCount(r.id, r.occupied);
+    if (err != null) unawaited(refresh());
+    return err;
   }
 
-  void setSensorOnline(Restaurant r, bool online) {
-    r.sensorOnline = online;
+  /// 식당 메뉴 전체 저장. [summary]는 활동 로그에 남는 설명.
+  Future<String?> saveMenus(Restaurant r, List<MenuItem> menus, String summary) async {
+    r.menus = List.unmodifiable(menus);
     notifyListeners();
+    final err = await AiotServer.instance.saveMenus(r.id, r.menus, summary);
+    if (err != null) unawaited(refresh());
+    return err;
   }
 
-  void addMenu(Restaurant r, MenuItem m) {
-    r.menus.add(m);
-    notifyListeners();
+  Future<String?> addMenu(Restaurant r, MenuItem m) => saveMenus(r, [...r.menus, m], '"${m.name}" 추가');
+
+  Future<String?> removeMenu(Restaurant r, MenuItem m) {
+    final list = [...r.menus];
+    if (!list.remove(m)) return Future.value('메뉴가 그 사이에 바뀌었어요. 다시 시도하세요');
+    return saveMenus(r, list, '"${m.name}" 삭제');
   }
 
-  void removeMenu(Restaurant r, MenuItem m) {
-    r.menus.remove(m);
-    notifyListeners();
-  }
-
-  void updateMenu(MenuItem m, {String? name, int? price, bool? soldOut}) {
-    if (name != null) m.name = name;
-    if (price != null) m.price = price;
-    if (soldOut != null) m.soldOut = soldOut;
-    notifyListeners();
+  /// [old]와 같은 첫 메뉴를 [next]로 바꿈 (3초 갱신으로 객체가 바뀌어도 값으로 찾음)
+  Future<String?> replaceMenu(Restaurant r, MenuItem old, MenuItem next, String summary) {
+    final list = [...r.menus];
+    final i = list.indexOf(old);
+    if (i < 0) return Future.value('메뉴가 그 사이에 바뀌었어요. 다시 시도하세요');
+    list[i] = next;
+    return saveMenus(r, list, summary);
   }
 
   // ---- AI 추천 ----
 
-  /// 개발 단계: 추천 결과를 이 식당으로 고정 (null 이면 점수 계산 사용)
-  String? fixedRecommendId = 'orange';
+  /// 관리자가 서버에 저장한 값. 저장한 적이 없으면 개발 단계 기본값(오렌지식당 고정).
+  AiSettings aiSettings = const AiSettings(fixedRecommendId: 'orange');
 
-  /// 점수 계산에서 혼잡도 비중 (0~1, 나머지는 거리)
-  double congestionWeight = 0.6;
+  /// 관리자가 슬라이더를 끄는 동안은 서버 값으로 덮어쓰지 않음
+  bool holdAi = false;
 
-  /// 이 거리(m) 이상은 거리 점수 최하
-  double maxDistanceMeters = 800;
+  String? get fixedRecommendId => aiSettings.fixedRecommendId;
+  double get congestionWeight => aiSettings.congestionWeight;
+  double get maxDistanceMeters => aiSettings.maxDistanceMeters;
 
+  /// 화면에만 반영 (슬라이더를 끄는 동안). 서버 저장은 [saveAiSettings].
   void updateAiSettings({Object? fixedId = _keep, double? weight, double? maxDistance}) {
-    if (fixedId != _keep) fixedRecommendId = fixedId as String?;
-    if (weight != null) congestionWeight = weight;
-    if (maxDistance != null) maxDistanceMeters = maxDistance;
+    aiSettings = AiSettings(
+      fixedRecommendId: fixedId == _keep ? fixedRecommendId : fixedId as String?,
+      congestionWeight: weight ?? congestionWeight,
+      maxDistanceMeters: maxDistance ?? maxDistanceMeters,
+    );
     notifyListeners();
+  }
+
+  /// 지금 설정을 서버에 저장 → 사용자 앱 추천에 반영
+  Future<String?> saveAiSettings(String summary) async {
+    final err = await AiotServer.instance.saveAi(aiSettings, summary);
+    holdAi = false;
+    if (err != null) unawaited(refresh());
+    return err;
   }
 
   /// 낮을수록 좋은 점수 (혼잡도 · 거리 가중합). 영업 중이 아니면 null.

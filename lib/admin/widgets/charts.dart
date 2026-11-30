@@ -321,7 +321,8 @@ class HorizontalBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AdminTokens.of(context);
-    final maxV = items.isEmpty ? 1.0 : items.map((e) => e.$3).reduce(math.max);
+    final top = items.isEmpty ? 0.0 : items.map((e) => e.$3).reduce(math.max);
+    final maxV = top <= 0 ? 1.0 : top; // 모두 0이면(기록 없음) 막대 최소 길이만
     return Column(
       children: [
         for (final (label, icon, value) in items)

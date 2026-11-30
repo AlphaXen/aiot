@@ -13,6 +13,7 @@ class LogsPage extends StatefulWidget {
 
 class _LogsPageState extends State<LogsPage> {
   String _level = 'all';
+  String _category = 'nopeople';
   String _query = '';
 
   @override
@@ -21,6 +22,8 @@ class _LogsPageState extends State<LogsPage> {
     final a = AdminStore.instance;
     final list = a.logs.where((l) {
       if (_level != 'all' && l.level.name != _level) return false;
+      if (_category == 'nopeople' && l.category == LogCategory.people) return false;
+      if (_category != 'all' && _category != 'nopeople' && l.category.name != _category) return false;
       if (_query.isNotEmpty && !'${l.target} ${l.message}'.contains(_query)) return false;
       return true;
     }).toList();
@@ -28,7 +31,12 @@ class _LogsPageState extends State<LogsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        PageHeader(title: '활동 로그', description: '혼잡도 경보 · 센서 상태 · 메뉴 변경 등 기록 ${a.logs.length}건'),
+        PageHeader(
+          title: '활동 로그',
+          description: a.logsLoaded
+              ? '센서룸 테스터 · 사용자 앱 · 관리자가 서버에 남긴 기록 최근 ${a.logs.length}건 (실시간)'
+              : '서버에서 기록을 불러오는 중…',
+        ),
         Wrap(
           spacing: 10,
           runSpacing: 10,
@@ -47,6 +55,12 @@ class _LogsPageState extends State<LogsPage> {
               items: {'all': '모든 수준', for (final l in LogLevel.values) l.name: l.label},
               onChanged: (v) => setState(() => _level = v),
             ),
+            FilterDropdown<String>(
+              label: '분류',
+              value: _category,
+              items: {'nopeople': '입 · 퇴실 제외', 'all': '모든 분류', for (final c in LogCategory.values) c.name: c.label},
+              onChanged: (v) => setState(() => _category = v),
+            ),
             Text('${list.length}건 표시', style: TextStyle(color: t.textMuted, fontSize: 13)),
           ],
         ),
@@ -56,7 +70,7 @@ class _LogsPageState extends State<LogsPage> {
           child: HScroll(
             minWidth: 760,
             child: AdminTable(
-              columns: const ['수준', '대상', '내용', '처리자', '시간'],
+              columns: const ['수준', '대상', '내용', '보낸 곳', '시간'],
               flex: const [9, 18, 40, 10, 10],
               emptyText: '조건에 맞는 기록이 없습니다',
               rows: [

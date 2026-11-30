@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/aiot_server.dart';
 import '../../shared/restaurant.dart';
 import '../mobile_theme.dart';
 import '../services/location_service.dart';
@@ -44,6 +45,8 @@ class _RecommendScreenState extends State<RecommendScreen> {
       _loc = loc;
       _pick = RestaurantStore.instance.recommend(loc.position);
     });
+    // 관리자 대시보드 'AI 추천 현황' · 통계에 집계
+    AiotServer.instance.reportRecommendation(_pick!.id);
     if (loc.isFallback) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

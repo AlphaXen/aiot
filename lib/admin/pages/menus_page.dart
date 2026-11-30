@@ -28,7 +28,7 @@ class _MenusPageState extends State<MenusPage> {
       children: [
         PageHeader(
           title: '메뉴 관리',
-          description: '사용자 앱 식당 상세의 "오늘의 메뉴"에 표시됩니다',
+          description: '서버에 저장되어 사용자 앱 식당 상세의 "오늘의 메뉴"에 바로 표시됩니다',
           actions: [
             FilledButton.icon(
               onPressed: () => _menuDialog(context, r),
@@ -85,7 +85,7 @@ class _MenusPageState extends State<MenusPage> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Switch(value: !m.soldOut, onChanged: (v) => _setSoldOut(r, m, !v)),
+                        Switch(value: !m.soldOut, onChanged: (v) => _setSoldOut(context, r, m, !v)),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
@@ -127,9 +127,16 @@ class _MenusPageState extends State<MenusPage> {
     );
   }
 
-  void _setSoldOut(Restaurant r, MenuItem m, bool soldOut) {
-    RestaurantStore.instance.updateMenu(m, soldOut: soldOut);
-    AdminStore.instance.log(AdminLog(LogLevel.info, r.name, '"${m.name}" ${soldOut ? '품절 처리' : '판매 재개'}', actor: AdminStore.adminName));
+  /// 서버 저장 결과 알림 (실패하면 서버 값으로 되돌아감)
+  void _report(BuildContext context, String? err, String ok) {
+    if (!context.mounted) return;
+    toast(context, err == null ? '$ok · 사용자 앱에 반영됐어요' : '저장하지 못했어요 · $err');
+  }
+
+  Future<void> _setSoldOut(BuildContext context, Restaurant r, MenuItem m, bool soldOut) async {
+    final label = '"${m.name}" ${soldOut ? '품절 처리' : '판매 재개'}';
+    final err = await RestaurantStore.instance.replaceMenu(r, m, m.copyWith(soldOut: soldOut), label);
+    if (context.mounted) _report(context, err, label);
   }
 
   Future<void> _delete(BuildContext context, Restaurant r, MenuItem m) async {
@@ -149,8 +156,8 @@ class _MenusPageState extends State<MenusPage> {
       ),
     );
     if (ok != true) return;
-    RestaurantStore.instance.removeMenu(r, m);
-    AdminStore.instance.log(AdminLog(LogLevel.info, r.name, '메뉴 "${m.name}" 삭제', actor: AdminStore.adminName));
+    final err = await RestaurantStore.instance.removeMenu(r, m);
+    if (context.mounted) _report(context, err, '"${m.name}" 삭제');
   }
 
   void _menuDialog(BuildContext context, Restaurant r, {MenuItem? edit}) {
@@ -158,6 +165,7 @@ class _MenusPageState extends State<MenusPage> {
     final price = TextEditingController(text: edit?.price.toString());
     final tag = TextEditingController(text: edit?.tag);
     String? error;
+    final outer = context;
     showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -195,24 +203,34 @@ class _MenusPageState extends State<MenusPage> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
             FilledButton(
-              onPressed: () {
+              onPressed: () async {
                 final n = name.text.trim();
                 final p = int.tryParse(price.text);
                 if (n.isEmpty || p == null) {
                   setState(() => error = '메뉴 이름과 가격을 입력하세요');
                   return;
                 }
+                if (n.length > 40 || p > 1000000 || tag.text.trim().length > 12) {
+                  setState(() => error = '이름은 40자, 태그는 12자, 가격은 100만 원까지 입력할 수 있어요');
+                  return;
+                }
+                if (edit == null && r.menus.length >= 30) {
+                  setState(() => error = '메뉴는 식당당 30개까지 등록할 수 있어요');
+                  return;
+                }
                 final tg = tag.text.trim().isEmpty ? null : tag.text.trim();
                 final st = RestaurantStore.instance;
-                if (edit == null) {
-                  st.addMenu(r, MenuItem(n, p, tag: tg));
-                  AdminStore.instance.log(AdminLog(LogLevel.info, r.name, '메뉴 "$n" 추가 (${won(p)})', actor: AdminStore.adminName));
-                } else {
-                  edit.tag = tg;
-                  st.updateMenu(edit, name: n, price: p);
-                  AdminStore.instance.log(AdminLog(LogLevel.info, r.name, '메뉴 "$n" 수정', actor: AdminStore.adminName));
-                }
                 Navigator.pop(context);
+                final String label;
+                final String? err;
+                if (edit == null) {
+                  label = '"$n" 추가 (${won(p)})';
+                  err = await st.saveMenus(r, [...r.menus, MenuItem(n, p, tag: tg)], label);
+                } else {
+                  label = '"$n" 수정';
+                  err = await st.replaceMenu(r, edit, edit.copyWith(name: n, price: p, tag: tg), label);
+                }
+                if (outer.mounted) _report(outer, err, label);
               },
               child: Text(edit == null ? '추가' : '저장'),
             ),
