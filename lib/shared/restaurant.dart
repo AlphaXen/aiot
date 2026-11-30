@@ -6,13 +6,18 @@ import 'package:latlong2/latlong.dart';
 
 import 'aiot_server.dart';
 import 'study.dart';
+import 'thresholds.dart';
 
-/// 혼잡도 4단계 (원형 아이콘 테두리 색으로 표시). 센서룸 테스터와 같은 단계 · 같은 기준.
+/// 혼잡도 4단계 + 데이터 없음 (원형 아이콘 테두리 색 + 글자로 표시 — 색만으로 구분하지 않음).
+/// 센서룸 서버 congestion_est 와 같은 단계 · 같은 기준 (thresholds.dart).
 enum Congestion {
   relaxed('여유', Color(0xFF22C55E), Color(0xFF16A34A)),
   normal('보통', Color(0xFFFACC15), Color(0xFFCA8A04)),
   busy('혼잡', Color(0xFFF97316), Color(0xFFEA580C)),
-  veryBusy('매우 혼잡', Color(0xFFEF4444), Color(0xFFDC2626));
+  veryBusy('매우 혼잡', Color(0xFFEF4444), Color(0xFFDC2626)),
+
+  /// 추정 인원이 없음 (센서 값 없음 · 서버 연결 안 됨). 0명으로 보지 않는다.
+  unknown('데이터 없음', Color(0xFF9CA3AF), Color(0xFF6B7280));
 
   const Congestion(this.label, this.color, this.textColor);
   final String label;
@@ -23,11 +28,12 @@ enum Congestion {
   /// 흰 배경 위 글자용(노랑은 가독성이 낮아 한 톤 진하게)
   final Color textColor;
 
-  /// 40%까지 여유 · 60%까지 보통 · 80%까지 혼잡 · 그 이상 매우 혼잡
-  static Congestion fromRatio(double r) {
-    if (r <= 0.4) return Congestion.relaxed;
-    if (r <= 0.6) return Congestion.normal;
-    if (r <= 0.8) return Congestion.busy;
+  /// 0.4 이하 여유 · 0.6 이하 보통 · 0.8 이하 혼잡 · 초과 매우 혼잡 (경계값은 아래 단계에 포함). null → 데이터 없음
+  static Congestion fromRatio(double? r) {
+    if (r == null || r.isNaN) return Congestion.unknown;
+    if (r <= kCongestionRelaxedMax) return Congestion.relaxed;
+    if (r <= kCongestionNormalMax) return Congestion.normal;
+    if (r <= kCongestionBusyMax) return Congestion.busy;
     return Congestion.veryBusy;
   }
 }
@@ -104,7 +110,6 @@ class Restaurant {
     required this.openHour,
     required this.closeHour,
     required this.seats,
-    required this.occupied,
     required this.menus,
     required this.hourly,
     this.payments = const ['카드', '학생증'],
@@ -126,8 +131,52 @@ class Restaurant {
   /// 수용 인원. 서버(센서룸 테스터)의 cap으로 덮어씁니다.
   int seats;
 
-  /// 현재 인원. 테스터에서 정원보다 10명까지 더 들어올 수 있어 seats를 넘을 수 있습니다.
-  int occupied;
+  /// 센서 기반 추정 인원 (서버 est_count). 앱의 혼잡도 · 추천 · 빈 좌석 판단은 모두 이 값을 쓴다.
+  /// null = 데이터 없음 (서버에 연결되기 전 · 센서 값 없음). 0으로 채우지 않는다 (CLAUDE.md 규칙 3).
+  int? estCount;
+  int? estLow;
+  int? estHigh;
+
+  /// 추정 이유 (서버가 최대 기여 센서에서 만든 문장) · 사용/제외한 센서 · 관측 시각
+  String? estReason;
+  List<String> estUsed = const [];
+  List<String> estExcluded = const [];
+  DateTime? estAt;
+
+  /// 추정에 쓴 센서 값이 30초보다 오래됨 → "마지막 값"으로 표시
+  bool estStale = true;
+
+  /// 테스터에서 넣은 인원 = 시뮬레이션 정답. 관리자 화면에서 추정 오차를 보여 줄 때만 쓴다 (판단에 쓰지 않음).
+  int? trueCount;
+
+  /// 추정 인원 (판단용). [estCount]와 같다.
+  int? get occupied => estCount;
+
+  /// 서버에서 받은 추정 묶음 (같은 값이면 다시 그리지 않으려고 비교에 씀)
+  LiveEstimate get liveEstimate => LiveEstimate(
+    count: estCount,
+    low: estLow,
+    high: estHigh,
+    reason: estReason,
+    used: estUsed,
+    excluded: estExcluded,
+    at: estAt,
+    stale: estStale,
+  );
+  set liveEstimate(LiveEstimate e) {
+    estCount = e.count;
+    estLow = e.low;
+    estHigh = e.high;
+    estReason = e.reason;
+    estUsed = e.used;
+    estExcluded = e.excluded;
+    estAt = e.at;
+    estStale = e.stale;
+  }
+  bool get hasEstimate => estCount != null;
+
+  /// 추정 오차 (추정 − 정답). 둘 중 하나라도 없으면 null.
+  int? get estError => estCount == null || trueCount == null ? null : estCount! - trueCount!;
   /// 오늘의 메뉴. 관리자가 한 번이라도 저장하면 서버(config.menus) 값으로 덮어씁니다.
   List<MenuItem> menus;
 
@@ -146,14 +195,42 @@ class Restaurant {
   /// 테스터에서 직접 고정한 센서 키 (noise · co2 · temp · hum)
   Set<String> envManual = const {};
 
-  double get ratio => seats <= 0 ? 0 : (occupied / seats).clamp(0.0, 1.0);
+  /// 추정 혼잡도 (추정 인원 / 정원, 0~1로 자름). 추정이 없으면 null.
+  double? get ratio => estCount == null || seats <= 0 ? null : (estCount! / seats).clamp(0.0, 1.0);
 
-  /// 정원 초과 (테스터의 '정원 초과' 배지와 같은 조건)
-  bool get overCapacity => occupied > seats;
+  /// 정원 초과 (추정 기준). 추정이 없으면 false.
+  bool get overCapacity => estCount != null && estCount! > seats;
   Congestion get congestion => Congestion.fromRatio(ratio);
 
-  /// 좌석 점유율로 추정한 대기 시간(분)
-  int get waitMinutes => ((ratio - 0.45) * 40).clamp(0, 30).round();
+  /// 추정 혼잡도로 계산한 예상 대기(분). 추정이 없으면 null.
+  int? get waitMinutes =>
+      ratio == null ? null : ((ratio! - kWaitStartRatio) * kWaitMinutesPerRatio).clamp(0, kWaitMaxMinutes).round();
+
+  /// 빈 좌석 (추정 기준). 추정이 없으면 null.
+  int? get emptySeats => estCount == null ? null : (overCapacity ? 0 : seats - estCount!);
+
+  /// 화면 표시용 문구 (값이 없으면 "데이터 없음" — 0명으로 보여 주지 않음)
+  String get occupiedText => estCount == null ? '데이터 없음' : '약 $estCount명';
+  String get rangeText => estLow == null || estHigh == null ? '' : '범위 $estLow~$estHigh명';
+
+  /// 추정 혼잡도 % (값이 없으면 "–")
+  String get ratioText => ratio == null ? '–' : '${(ratio! * 100).round()}%';
+
+  /// "약 N명 / 좌석" 한 줄 (값이 없으면 데이터 없음)
+  String get seatLine => estCount == null ? '데이터 없음 · $seats석' : '약 $estCount / $seats석 (추정)';
+  String get waitText {
+    final w = waitMinutes;
+    if (w == null) return '데이터 없음';
+    return w == 0 ? '없음' : '약 $w분';
+  }
+
+  /// 관측 시각 표시 (오래된 값이면 "마지막 값 · 시각")
+  String get estAtText {
+    final t = estAt?.toLocal();
+    if (t == null) return '관측 시각 없음';
+    final hh = t.hour.toString().padLeft(2, '0'), mm = t.minute.toString().padLeft(2, '0'), ss = t.second.toString().padLeft(2, '0');
+    return estStale ? '마지막 값 · $hh:$mm:$ss' : '관측 $hh:$mm:$ss';
+  }
 
   bool isOpenAt(DateTime t) => t.hour >= openHour && t.hour < closeHour;
 }
@@ -182,7 +259,6 @@ class RestaurantStore extends ChangeNotifier {
       openHour: 11,
       closeHour: 19,
       seats: 60,
-      occupied: 54,
       menus: [
         MenuItem('제육볶음 정식', 5500, tag: '인기'),
         MenuItem('된장찌개 백반', 5000),
@@ -202,7 +278,6 @@ class RestaurantStore extends ChangeNotifier {
       openHour: 10,
       closeHour: 20,
       seats: 80,
-      occupied: 22,
       menus: [
         MenuItem('치즈 김치볶음밥', 5500, tag: '인기'),
         MenuItem('참치마요 덮밥', 5000),
@@ -222,7 +297,6 @@ class RestaurantStore extends ChangeNotifier {
       openHour: 10,
       closeHour: 21,
       seats: 40,
-      occupied: 27,
       menus: [
         MenuItem('클래식 치즈버거 세트', 7900, tag: '인기'),
         MenuItem('더블 베이컨 버거', 8900),
@@ -242,7 +316,6 @@ class RestaurantStore extends ChangeNotifier {
       openHour: 11,
       closeHour: 14,
       seats: 50,
-      occupied: 44,
       menus: [
         MenuItem('오늘의 정식', 7000, tag: '추천'),
         MenuItem('한우 국밥', 8000),
@@ -255,22 +328,31 @@ class RestaurantStore extends ChangeNotifier {
 
   Restaurant byId(String id) => restaurants.firstWhere((r) => r.id == id);
 
-  int get totalOccupied => restaurants.fold(0, (a, r) => a + r.occupied);
+  /// 추정 인원 합계 — 추정이 있는 식당만 더한다 (없는 식당을 0으로 넣지 않음). 하나도 없으면 null.
+  int? get totalOccupied {
+    final known = restaurants.where((r) => r.hasEstimate);
+    return known.isEmpty ? null : known.fold<int>(0, (a, r) => a + r.estCount!);
+  }
+
+  /// 추정이 있는 식당의 좌석 합계 (totalOccupied 와 같은 분모)
+  int get totalSeatsKnown => restaurants.where((r) => r.hasEstimate).fold(0, (a, r) => a + r.seats);
+  int get missingEstimates => restaurants.where((r) => !r.hasEstimate).length;
   int get totalSeats => restaurants.fold(0, (a, r) => a + r.seats);
 
   /// 혼잡도 새로고침: 센서룸 서버에서 지금 인원을 다시 읽습니다.
   Future<void> refresh() => AiotServer.instance.refresh();
 
-  /// 서버에서 받은 실시간 인원 반영 (AiotServer가 호출)
-  void applyLive(String id, int count, {int? cap, LatLng? position}) {
+  /// 서버에서 받은 추정 인원 · 정답 반영 (AiotServer가 호출)
+  void applyLive(String id, {required LiveEstimate est, int? trueCount, int? cap, LatLng? position}) {
     final i = restaurants.indexWhere((r) => r.id == id);
     if (i < 0) return;
     final r = restaurants[i];
     final seats = cap != null && cap > 0 ? cap : r.seats;
     final pos = position ?? r.position;
-    if (r.occupied == count && r.seats == seats && r.position == pos && r.sensorOnline) return;
+    if (r.liveEstimate == est && r.trueCount == trueCount && r.seats == seats && r.position == pos && r.sensorOnline) return;
     r
-      ..occupied = count < 0 ? 0 : count
+      ..liveEstimate = est
+      ..trueCount = trueCount
       ..seats = seats
       ..position = pos
       ..sensorOnline = true;
@@ -342,12 +424,13 @@ class RestaurantStore extends ChangeNotifier {
   // ---- 관리자 기능 (서버에 저장 → 사용자 앱 · 테스터에 반영) ----
   // 화면에는 바로 반영하고, 서버가 거절하면 서버 값으로 되돌립니다. 실패 사유를 돌려주고 성공하면 null.
 
-  /// 좌석 사용 수 수동 보정 (테스터와 같이 정원 + 10명까지)
-  Future<String?> setOccupied(Restaurant r, int occupied) async {
-    r.occupied = occupied.clamp(0, r.seats + 10);
+  /// 투입 인원(시뮬레이션 정답) 조정 (테스터와 같이 정원 + 10명까지).
+  /// 추정 인원을 직접 바꾸는 기능이 아니다 — 테스터의 센서 값이 따라 바뀐 뒤 서버가 다시 추정한다.
+  Future<String?> setTrueCount(Restaurant r, int count) async {
+    r.trueCount = count.clamp(0, r.seats + 10);
     updatedAt = DateTime.now();
     notifyListeners();
-    final err = await AiotServer.instance.setCount(r.id, r.occupied);
+    final err = await AiotServer.instance.setCount(r.id, r.trueCount!);
     if (err != null) unawaited(refresh());
     return err;
   }
@@ -408,28 +491,128 @@ class RestaurantStore extends ChangeNotifier {
     return err;
   }
 
-  /// 낮을수록 좋은 점수 (혼잡도 · 거리 가중합). 영업 중이 아니면 null.
-  double? score(Restaurant r, LatLng from) {
-    if (!r.isOpenAt(DateTime.now())) return null;
+  /// 추천 점수 (CLAUDE.md 규칙 8 순서): 범위 고정 정규화 → 방향 통일(작을수록 좋은 값은 1 − x) → 가중합(합 1) .
+  ///   여유 = 1 − 추정 혼잡도(0~1) · 가까움 = 1 − 거리 / 최대 거리(0~1, 고정 상한 maxDistanceMeters)
+  ///   점수 = w · 여유 + (1 − w) · 가까움 (높을수록 좋음, 0~1). 표시할 때 ×100 반올림.
+  /// 영업 중이 아니거나 추정 인원이 없으면 null (점수를 지어내지 않고 순위에서 뺀다).
+  /// [at]: 영업 여부를 볼 시각 (기본 지금 — 테스트에서 시각을 고정할 때 넘김)
+  RecommendScore? scoreDetail(Restaurant r, LatLng from, {DateTime? at}) {
+    if (!r.isOpenAt(at ?? DateTime.now()) || r.ratio == null) return null;
     final d = const Distance().as(LengthUnit.Meter, from, r.position);
-    final dist = (d / maxDistanceMeters).clamp(0.0, 1.0);
-    return congestionWeight * r.ratio + (1 - congestionWeight) * dist;
+    final near = 1 - (d / maxDistanceMeters).clamp(0.0, 1.0);
+    final relaxed = 1 - r.ratio!;
+    final contrib = {'여유': congestionWeight * relaxed, '가까움': (1 - congestionWeight) * near};
+    final raw = contrib.values.fold(0.0, (a, b) => a + b);
+    assert((contrib.values.reduce((a, b) => a + b) - raw).abs() < 1e-9, '기여도 합 = 원점수');
+    return RecommendScore(raw, contrib, distanceMeters: d);
   }
 
-  /// 점수가 좋은 순서 (영업 종료 식당은 맨 뒤)
-  List<(Restaurant, double?)> ranking(LatLng from) {
-    final list = [for (final r in restaurants) (r, score(r, from))];
+  /// 예전 이름 호환: 낮을수록 좋은 값 (1 − 점수). null 이면 순위에서 제외.
+  double? score(Restaurant r, LatLng from, {DateTime? at}) {
+    final s = scoreDetail(r, from, at: at);
+    return s == null ? null : 1 - s.raw;
+  }
+
+  /// 점수가 좋은 순서. 점수를 낼 수 없는 식당(영업 종료 · 데이터 없음)은 맨 뒤.
+  List<(Restaurant, double?)> ranking(LatLng from, {DateTime? at}) {
+    final list = [for (final r in restaurants) (r, score(r, from, at: at))];
     list.sort((a, b) => (a.$2 ?? 99).compareTo(b.$2 ?? 99));
     return list;
   }
 
+  /// 추천 후보: 점수가 있는 식당만, 상위 최대 [limit]곳 (2곳뿐이면 2곳만)
+  List<(Restaurant, RecommendScore)> topPicks(LatLng from, {int limit = 3, DateTime? at}) {
+    final list = [
+      for (final r in restaurants)
+        if (scoreDetail(r, from, at: at) case final s?) (r, s),
+    ]..sort((a, b) => b.$2.raw.compareTo(a.$2.raw));
+    return list.take(limit).toList();
+  }
+
   /// AI 추천. 개발 단계 기본값은 [fixedRecommendId] = 오렌지식당 고정.
-  /// 고정을 해제하면 [from] 위치 기준 혼잡도 · 거리 점수가 가장 좋은 식당을 고릅니다.
-  Restaurant recommend(LatLng from) {
+  /// 고정을 해제하면 [from] 위치 기준 점수가 가장 높은 식당. 점수를 낼 수 있는 식당이 없으면 null.
+  Restaurant? recommend(LatLng from, {DateTime? at}) {
     final fixed = fixedRecommendId;
     if (fixed != null) return byId(fixed);
-    return ranking(from).first.$1;
+    final picks = topPicks(from, limit: 1, at: at);
+    return picks.isEmpty ? null : picks.first.$1;
   }
+}
+
+/// 서버가 센서로 추정한 인원 (est_*). [count] null = 데이터 없음.
+@immutable
+class LiveEstimate {
+  const LiveEstimate({
+    this.count,
+    this.low,
+    this.high,
+    this.reason,
+    this.used = const [],
+    this.excluded = const [],
+    this.at,
+    this.stale = true,
+  });
+
+  final int? count;
+  final int? low;
+  final int? high;
+  final String? reason;
+  final List<String> used;
+  final List<String> excluded;
+  final DateTime? at;
+  final bool stale;
+
+  /// 서버 /api/state 의 방 하나 → 추정. 숫자가 아니면 null (0으로 바꾸지 않음)
+  static LiveEstimate fromJson(Map<String, dynamic> s) {
+    int? n(Object? v) => v is num ? v.toInt() : null;
+    List<String> l(Object? v) => v is List ? [for (final x in v) if (x is String) x] : const [];
+    return LiveEstimate(
+      count: n(s['est_count']),
+      low: n(s['est_low']),
+      high: n(s['est_high']),
+      reason: s['est_reason'] as String?,
+      used: l(s['est_used']),
+      excluded: l(s['est_excluded']),
+      at: DateTime.tryParse(s['est_at'] as String? ?? ''),
+      stale: s['est_stale'] != false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LiveEstimate &&
+      other.count == count &&
+      other.low == low &&
+      other.high == high &&
+      other.reason == reason &&
+      listEquals(other.used, used) &&
+      listEquals(other.excluded, excluded) &&
+      other.at == at &&
+      other.stale == stale;
+
+  @override
+  int get hashCode => Object.hash(count, low, high, reason, Object.hashAll(used), Object.hashAll(excluded), at, stale);
+}
+
+/// 추천 점수와 항목별 기여 (기여 합 = 점수)
+class RecommendScore {
+  RecommendScore(this.raw, this.contrib, {required this.distanceMeters});
+
+  /// 0~1, 높을수록 좋음
+  final double raw;
+
+  /// 항목 → 기여 (여유 · 가까움)
+  final Map<String, double> contrib;
+  final double distanceMeters;
+
+  /// 표시 점수 0~100 (Dart round: 0.5 는 0에서 먼 쪽으로 — 파이썬 round 의 짝수 반올림과 다름)
+  int get display => (raw * 100).round();
+
+  /// 최대 기여 항목
+  String get topItem => contrib.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+
+  /// 이유 문장: 최대 기여 항목에서 생성 (하드코딩하지 않음 — 가중치가 바뀌면 이유도 바뀜)
+  String get reason => '$topItem 기여가 가장 큼';
 }
 
 const _keep = Object();

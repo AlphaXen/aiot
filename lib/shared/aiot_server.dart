@@ -153,12 +153,14 @@ class AiotServer extends ChangeNotifier {
       for (final e in ((s['sensor_override'] as Map?) ?? const {}).entries)
         if (e.value is num) e.key as String: (e.value as num).toDouble(),
     };
+    // count = 테스터가 넣은 인원(시뮬레이션 정답) · est_count = 서버가 센서로 추정한 인원 (앱 판단은 추정값)
     final count = s['count'];
-    if (count is num) {
+    if (count is num || s.containsKey('est_count')) {
       final lat = s['lat'], lng = s['lng'];
       RestaurantStore.instance.applyLive(
         r.restaurantId,
-        count.toInt(),
+        est: LiveEstimate.fromJson(s),
+        trueCount: count is num ? count.toInt() : null,
         cap: (s['cap'] as num?)?.toInt(),
         position: lat is num && lng is num ? LatLng(lat.toDouble(), lng.toDouble()) : null,
       );

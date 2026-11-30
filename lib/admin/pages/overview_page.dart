@@ -75,12 +75,15 @@ class OverviewPage extends StatelessWidget {
           minItemWidth: 230,
           children: [
             StatTile(
-              label: '현재 이용 인원',
-              value: '${st.totalOccupied}',
-              unit: '명 / ${st.totalSeats}석',
+              label: '현재 이용 인원 (추정)',
+              value: st.totalOccupied == null ? '데이터 없음' : '${st.totalOccupied}',
+              unit: st.totalOccupied == null ? '' : '명 / ${st.totalSeatsKnown}석',
               icon: Icons.groups_rounded,
               footnote: Text(
-                '전체 좌석 ${(st.totalOccupied / st.totalSeats * 100).round()}% 사용 중',
+                st.totalOccupied == null || st.totalSeatsKnown == 0
+                    ? '센서 기반 추정값이 아직 없어요'
+                    : '추정 좌석 사용률 ${(st.totalOccupied! / st.totalSeatsKnown * 100).round()}%'
+                      '${st.missingEstimates > 0 ? ' · ${st.missingEstimates}곳 데이터 없음(합계에서 제외)' : ''}',
                 style: TextStyle(fontSize: 12.5, color: t.textMuted),
               ),
             ),
@@ -264,8 +267,9 @@ class _LiveRow extends StatelessWidget {
     final r = restaurant;
     final open = r.isOpenAt(DateTime.now());
     final status = Text(
-      '${r.occupied}/${r.seats}석 · ${open ? (r.waitMinutes == 0 ? '대기 없음' : '대기 약 ${r.waitMinutes}분') : '영업 종료'}'
-      '${r.sensorOnline ? '' : ' · 센서 끊김(마지막 값)'}',
+      '${r.seatLine} · ${open ? '대기 ${r.waitText}' : '영업 종료'}'
+      '${r.estError == null ? '' : ' · 정답 ${r.trueCount}명 · 오차 ${r.estError! > 0 ? '+' : ''}${r.estError}명'}'
+      '${r.sensorOnline && !r.estStale ? '' : ' · ${r.estAtText}'}',
       style: TextStyle(fontSize: 12, color: r.sensorOnline ? t.textMuted : AdminTokens.critical),
     );
     final title = Column(
@@ -326,25 +330,29 @@ class _Legend extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       alignment: WrapAlignment.spaceBetween,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
+        Wrap(
+          spacing: 14,
+          runSpacing: 4,
           children: [
-            for (final c in Congestion.values) ...[
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: c.color, width: 2.5),
-                ),
+            for (final c in Congestion.values)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: c.color, width: 2.5),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(c.label, style: TextStyle(fontSize: 12, color: t.textMuted)),
+                ],
               ),
-              const SizedBox(width: 5),
-              Text(c.label, style: TextStyle(fontSize: 12, color: t.textMuted)),
-              const SizedBox(width: 14),
-            ],
           ],
         ),
-        Text('여유 ≤ 40% < 보통 ≤ 60% < 혼잡 ≤ 80% < 매우 혼잡', style: TextStyle(fontSize: 12, color: t.textMuted)),
+        Text('추정 인원 기준 · 여유 ≤ 40% < 보통 ≤ 60% < 혼잡 ≤ 80% < 매우 혼잡', style: TextStyle(fontSize: 12, color: t.textMuted)),
       ],
     );
   }

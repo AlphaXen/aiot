@@ -75,25 +75,31 @@ class CongestionLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    // 단계가 5개(데이터 없음 포함)라 좁은 화면에서는 줄을 바꿔 표시
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 14,
+      runSpacing: 6,
       children: [
-        for (final c in Congestion.values) ...[
-          Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: c.color, width: 3),
-            ),
+        for (final c in Congestion.values)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: c.color, width: 3),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                c.label,
+                style: TextStyle(fontSize: 12, color: context.subtle, fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
-          const SizedBox(width: 5),
-          Text(
-            c.label,
-            style: TextStyle(fontSize: 12, color: context.subtle, fontWeight: FontWeight.w600),
-          ),
-          if (c != Congestion.values.last) const SizedBox(width: 14),
-        ],
       ],
     );
   }
@@ -118,7 +124,7 @@ class OccupancyBar extends StatelessWidget {
             AnimatedFractionallySizedBox(
               duration: const Duration(milliseconds: 500),
               alignment: Alignment.centerLeft,
-              widthFactor: restaurant.ratio.clamp(0.02, 1.0),
+              widthFactor: (restaurant.ratio ?? 0).clamp(0.0, 1.0), // 데이터 없음이면 빈 막대
               heightFactor: 1,
               child: ColoredBox(color: restaurant.congestion.color),
             ),

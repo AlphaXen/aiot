@@ -149,7 +149,7 @@ class AiSettingsPage extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      RestaurantAvatar(restaurant: pick, size: 48),
+                      if (pick != null) RestaurantAvatar(restaurant: pick, size: 48),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -160,7 +160,7 @@ class AiSettingsPage extends StatelessWidget {
                               style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12.5, fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              pick.name,
+                              pick?.name ?? '추천할 식당 없음 (데이터 없음)',
                               style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
                             ),
                           ],

@@ -161,7 +161,7 @@ class _NowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = restaurant;
     final c = r.congestion;
-    final empty = r.overCapacity ? 0 : r.seats - r.occupied;
+    final empty = r.emptySeats; // 추정 기준, 없으면 null
     Widget stat(String v, String l) => Expanded(
       child: Column(
         children: [
@@ -193,7 +193,11 @@ class _NowCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 5),
                 child: Text(
-                  r.overCapacity ? '정원 초과 · ${r.occupied}명' : '${r.occupied}명 · ${(r.ratio * 100).round()}% 사용 중',
+                  !r.hasEstimate
+                      ? '추정 인원 없음'
+                      : r.overCapacity
+                      ? '정원 초과 · ${r.occupiedText} (추정)'
+                      : '${r.occupiedText} · ${r.ratioText} (추정)',
                   style: TextStyle(color: context.subtle, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -204,9 +208,9 @@ class _NowCard extends StatelessWidget {
           const SizedBox(height: 16),
           Row(
             children: [
-              stat('$empty석', '빈 좌석'),
+              stat(empty == null ? '–' : '약 $empty석', '빈 좌석 (추정)'),
               stat('${r.seats}석', '전체 좌석'),
-              stat(r.waitMinutes == 0 ? '없음' : '약 ${r.waitMinutes}분', '예상 대기'),
+              stat(r.waitText, '예상 대기'),
             ],
           ),
         ],

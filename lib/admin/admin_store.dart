@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../shared/aiot_server.dart';
 import '../shared/restaurant.dart';
 import '../shared/study.dart';
+import '../shared/thresholds.dart';
 
 enum LogLevel {
   info('정보'),
@@ -91,7 +92,7 @@ class AdminStore extends ChangeNotifier {
   static const adminRole = '학생복지팀';
 
   /// 테스터가 5초마다 보내는 환경 센서 값이 이 시간 넘게 안 오면 연결 끊김
-  static const envTimeout = Duration(seconds: 30);
+  static const envTimeout = kStaleAfter; // 기준 한 곳 (thresholds.dart)
 
   final _srv = AiotServer.instance;
   Timer? _statsTimer;
@@ -118,6 +119,12 @@ class AdminStore extends ChangeNotifier {
 
   /// 최근 7일 시간대별 평균 이용률 (서버 1분 기록)
   Map<String, Map<int, double>> hourlyLive = {};
+
+  /// 인원 추정 성능 (서버 /api/stats estimate_eval: 같은 1분 표본의 정답 · 추정으로 MAE · NMAE · 기준선)
+  Map<String, dynamic>? estimateEval;
+
+  /// 규칙 평가 로그 (서버 /api/rules/log, 상태가 바뀐 때만). 발동하지 않은 규칙도 logs 에 들어 있음
+  List<Map<String, dynamic>> ruleLog = const [];
 
   void start() {
     if (_started) return;
@@ -280,6 +287,9 @@ class AdminStore extends ChangeNotifier {
             for (final h in (e.value as Map).entries) int.parse(h.key as String): (h.value as num).toDouble(),
           },
       };
+      estimateEval = (j['estimate_eval'] as Map?)?.cast<String, dynamic>();
+      final rl = await _srv.getJson('/api/rules/log?trigger=change&limit=20');
+      ruleLog = [for (final e in (rl['entries'] as List? ?? const [])) (e as Map).cast<String, dynamic>()];
       statsLoaded = true;
       statsError = null;
     } catch (e) {
@@ -292,7 +302,7 @@ class AdminStore extends ChangeNotifier {
   /// 최근 7일 방문자 (서버 값이 없으면 0)
   List<double> visitorsOf(String restaurantId) => weeklyVisitors[restaurantId] ?? List.filled(7, 0);
 
-  /// 서버에 쌓인 시간대별 이용률. 아직 기록이 없으면 식당 기본 패턴.
+  /// 서버에 쌓인 시간대별 이용률(추정 인원 기준). 아직 기록이 없으면 식당 기본 패턴 — 예시(합성) 값이며 화면에 그렇게 표시한다.
   Map<int, double> hourlyOf(Restaurant r) {
     final live = hourlyLive[r.id];
     return live == null || live.isEmpty ? r.hourly : live;
@@ -330,7 +340,7 @@ class AdminStore extends ChangeNotifier {
         r,
         DeviceKind.counter,
         online: serverOnline,
-        status: '${r.occupied}/${r.seats}명',
+        status: '${r.occupiedText} / ${r.seats}명 (추정)',
         lastSeen: lastPeopleAt(r) ?? room?.updatedAt?.toLocal(),
       ),
       Device(
@@ -374,7 +384,7 @@ class AdminStore extends ChangeNotifier {
         ),
       for (final r in st.restaurants)
         if (r.congestion == Congestion.veryBusy)
-          AdminAlert(LogLevel.warning, Icons.groups_rounded, '${r.name} 매우 혼잡', '좌석 ${(r.ratio * 100).round()}% · 예상 대기 ${r.waitMinutes}분', restaurant: r),
+          AdminAlert(LogLevel.warning, Icons.groups_rounded, '${r.name} 매우 혼잡', '추정 혼잡도 ${r.ratioText} · 예상 대기 ${r.waitText}', restaurant: r),
       if (serverOnline)
         for (final r in st.restaurants)
           if (!envOnline(r))

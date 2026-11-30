@@ -51,9 +51,10 @@ void main() {
     expect(Congestion.fromRatio(0.7), Congestion.busy);
     expect(Congestion.fromRatio(0.9), Congestion.veryBusy);
     final store = RestaurantStore.instance;
-    expect(store.recommend(RestaurantStore.campusCenter).name, '오렌지식당');
-    expect(store.byId('orange').congestion, Congestion.relaxed);
-    expect(store.byId('student').congestion, Congestion.veryBusy);
+    expect(store.recommend(RestaurantStore.campusCenter)!.name, '오렌지식당');
+    // 서버에 연결되기 전에는 추정 인원이 없으므로 데이터 없음 (예전처럼 가짜 초기 인원을 보여 주지 않음)
+    expect(store.byId('orange').congestion, Congestion.unknown);
+    expect(store.byId('student').congestion, Congestion.unknown);
   });
 
   testWidgets('사용자 앱: 식당 상세 페이지', (tester) async {
@@ -94,7 +95,7 @@ void main() {
     expect(st.byId('nyburger').menus, menus);
     expect(st.byId('nyburger').menus.last.soldOut, isTrue);
     expect(st.byId('student').menus, before, reason: '서버에 없는 식당은 기본 메뉴 유지');
-    expect(st.recommend(RestaurantStore.campusCenter).id, 'faculty');
+    expect(st.recommend(RestaurantStore.campusCenter)!.id, 'faculty');
     expect((st.congestionWeight, st.maxDistanceMeters), (0.3, 1200));
 
     // 메뉴 JSON 왕복
@@ -107,9 +108,11 @@ void main() {
     final st = RestaurantStore.instance;
     expect(st.fixedRecommendId, 'orange');
     st.updateAiSettings(fixedId: null);
-    final ranked = st.ranking(RestaurantStore.campusCenter);
-    expect(st.recommend(RestaurantStore.campusCenter), ranked.first.$1);
+    final noon = DateTime(2026, 12, 1, 12);
+    st.applyLive('orange', est: const LiveEstimate(count: 30, stale: false), cap: 80);
+    final picks = st.topPicks(RestaurantStore.campusCenter, at: noon);
+    expect(st.recommend(RestaurantStore.campusCenter, at: noon), picks.first.$1);
     st.updateAiSettings(fixedId: 'orange');
-    expect(st.recommend(RestaurantStore.campusCenter).id, 'orange');
+    expect(st.recommend(RestaurantStore.campusCenter)!.id, 'orange');
   });
 }

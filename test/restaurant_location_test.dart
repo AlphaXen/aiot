@@ -24,9 +24,9 @@ void main() {
     final st = RestaurantStore.instance;
     final o = st.byId('orange');
     final before = o.position;
-    st.applyLive('orange', o.occupied, cap: o.seats, position: const LatLng(36.7983, 127.0724));
+    st.applyLive('orange', est: o.liveEstimate, trueCount: o.trueCount, cap: o.seats, position: const LatLng(36.7983, 127.0724));
     expect(o.position, const LatLng(36.7983, 127.0724));
-    st.applyLive('orange', o.occupied, cap: o.seats, position: before);
+    st.applyLive('orange', est: o.liveEstimate, trueCount: o.trueCount, cap: o.seats, position: before);
   });
 
   testWidgets('지도 탭: 겹치는 두 식당은 마커 하나 · 누르면 선택 시트 · 고르면 카드 표시', (tester) async {

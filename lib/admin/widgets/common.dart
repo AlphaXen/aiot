@@ -236,9 +236,13 @@ class CongestionBadge extends StatelessWidget {
             decoration: BoxDecoration(color: level.color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 5),
-          Text(
-            level.label,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dark ? level.color : level.textColor),
+          Flexible(
+            child: Text(
+              level.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dark ? level.color : level.textColor),
+            ),
           ),
         ],
       ),
@@ -246,10 +250,10 @@ class CongestionBadge extends StatelessWidget {
   }
 }
 
-/// 좌석 점유율 막대 (혼잡도 색)
+/// 좌석 점유율 막대 (혼잡도 색). ratio 가 null(데이터 없음)이면 빈 막대만 그린다 (0%로 그리지 않음)
 class OccupancyBar extends StatelessWidget {
   const OccupancyBar({super.key, required this.ratio, this.height = 8});
-  final double ratio;
+  final double? ratio;
   final double height;
 
   @override
@@ -263,9 +267,10 @@ class OccupancyBar extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             ColoredBox(color: t.grid),
+            if (ratio != null)
             FractionallySizedBox(
               alignment: Alignment.centerLeft,
-              widthFactor: ratio.clamp(0.02, 1.0),
+              widthFactor: ratio!.clamp(0.02, 1.0),
               heightFactor: 1,
               child: ColoredBox(color: Congestion.fromRatio(ratio).color),
             ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../shared/aiot_server.dart';
 import '../../shared/restaurant.dart';
 import '../../shared/study.dart';
+import '../../shared/thresholds.dart';
 import '../mobile_theme.dart';
 import 'home_screen.dart';
 import 'home_shell.dart';
@@ -11,6 +12,7 @@ const _gradeColor = {
   Grade.good: Color(0xFF16A34A),
   Grade.ok: Color(0xFFCA8A04),
   Grade.bad: Color(0xFFDC2626),
+  Grade.unknown: Color(0xFF9CA3AF),
 };
 
 /// 세 번째 기능: 북카페처럼 조용히 공부할 공간 추천.
@@ -202,7 +204,7 @@ class StudySpotCard extends StatelessWidget {
     final c = comfort;
     final r = c.restaurant;
     final age = r.envAt == null ? null : DateTime.now().difference(r.envAt!);
-    final stale = age != null && age.inSeconds > 60;
+    final stale = age != null && age > kStaleAfter; // 기준 한 곳 (thresholds.dart)
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -214,7 +216,7 @@ class StudySpotCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  _ScoreRing(score: c.score, color: c.level.color, dim: !c.hasSensors),
+                  _ScoreRing(score: c.hasData ? c.score : null, color: c.level.color, dim: !c.hasSensors),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -273,7 +275,9 @@ class StudySpotCard extends StatelessWidget {
 
 class _ScoreRing extends StatelessWidget {
   const _ScoreRing({required this.score, required this.color, this.dim = false});
-  final int score;
+
+  /// null = 데이터 없음 (0점으로 그리지 않고 "–" 표시)
+  final int? score;
   final Color color;
   final bool dim;
 
@@ -286,14 +290,14 @@ class _ScoreRing extends StatelessWidget {
         children: [
           SizedBox.expand(
             child: CircularProgressIndicator(
-              value: score / 100,
+              value: (score ?? 0) / 100,
               strokeWidth: 5,
               backgroundColor: context.inactiveFill,
               color: dim ? context.subtle : color,
               strokeCap: StrokeCap.round,
             ),
           ),
-          Text('$score', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          Text(score == null ? '–' : '$score', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         ],
       ),
     );

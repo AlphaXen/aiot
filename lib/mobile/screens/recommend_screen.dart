@@ -22,6 +22,9 @@ class _RecommendScreenState extends State<RecommendScreen> {
   LocationResult? _loc;
   Restaurant? _pick;
 
+  /// 분석이 끝났는지 (끝났는데 _pick 이 null 이면 추천할 식당이 없음 — 데이터 없음 · 영업 종료)
+  bool _done = false;
+
   @override
   void initState() {
     super.initState();
@@ -32,6 +35,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
     setState(() {
       _step = 0;
       _pick = null;
+      _done = false;
     });
     final loc = await LocationService.current();
     if (!mounted) return;
@@ -44,9 +48,11 @@ class _RecommendScreenState extends State<RecommendScreen> {
     setState(() {
       _loc = loc;
       _pick = RestaurantStore.instance.recommend(loc.position);
+      _done = true;
     });
-    // 관리자 대시보드 'AI 추천 현황' · 통계에 집계
-    AiotServer.instance.reportRecommendation(_pick!.id);
+    // 관리자 대시보드 'AI 추천 현황' · 통계에 집계 (추천이 있을 때만)
+    final pick = _pick;
+    if (pick != null) AiotServer.instance.reportRecommendation(pick.id);
     if (loc.isFallback) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -107,7 +113,7 @@ class _RecommendScreenState extends State<RecommendScreen> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  _CircleBtn(icon: Icons.refresh_rounded, onTap: pick == null ? null : _run),
+                  _CircleBtn(icon: Icons.refresh_rounded, onTap: _done ? _run : null),
                 ],
               ),
             ),
@@ -117,11 +123,39 @@ class _RecommendScreenState extends State<RecommendScreen> {
             alignment: Alignment.bottomCenter,
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 350),
-              child: pick == null || loc == null
+              child: !_done || loc == null
                   ? _Analyzing(key: const ValueKey('loading'), step: _step, steps: _steps)
+                  : pick == null
+                  ? _NoPick(key: const ValueKey('none'), onRetry: _run)
                   : _ResultSheet(key: const ValueKey('result'), restaurant: pick, loc: loc, onRetry: _run),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 추천할 수 있는 식당이 없을 때 (모든 식당이 데이터 없음 · 영업 종료). 값을 지어내지 않고 그대로 알림
+class _NoPick extends StatelessWidget {
+  const _NoPick({super.key, required this.onRetry});
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SheetBox(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('추천할 식당이 없어요', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(
+            '지금 영업 중이면서 센서 기반 추정 인원이 있는 식당이 없습니다 (데이터 없음). 잠시 뒤 다시 시도해 주세요.',
+            style: TextStyle(color: context.subtle),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: onRetry, child: const Text('다시 시도')),
         ],
       ),
     );
@@ -206,6 +240,9 @@ class _ResultSheet extends StatelessWidget {
     final r = restaurant;
     final m = LocationService.meters(loc.position, r.position);
     final walk = LocationService.walkMinutes(m);
+    final store = RestaurantStore.instance;
+    final sc = store.scoreDetail(r, loc.position);
+    final others = [for (final p in store.topPicks(loc.position)) if (p.$1 != r) p];
     Widget reason(IconData icon, String text) => Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -262,13 +299,25 @@ class _ResultSheet extends StatelessWidget {
               children: [
                 stat(LocationService.formatDistance(m), loc.isFallback ? '캠퍼스 기준' : '내 위치에서'),
                 stat('도보 $walk분', '예상 이동'),
-                stat(r.waitMinutes == 0 ? '없음' : '${r.waitMinutes}분', '예상 대기'),
+                stat(r.waitText, '예상 대기'),
               ],
             ),
           ),
           const SizedBox(height: 14),
-          reason(Icons.event_seat_rounded, '좌석 ${(r.ratio * 100).round()}% 사용 중 · 지금 가장 여유로워요'),
-          reason(Icons.near_me_rounded, '가까운 식당 중 혼잡도가 가장 낮아요'),
+          // 이유는 점수의 최대 기여 항목에서 만든다 (문장 하드코딩 금지 — 가중치가 바뀌면 이유도 바뀜)
+          if (store.fixedRecommendId != null)
+            reason(Icons.push_pin_rounded, '관리자가 고정한 추천이에요 (점수로 고르지 않음)')
+          else if (sc != null)
+            reason(
+              Icons.auto_awesome,
+              '${sc.reason} · 점수 ${sc.display}점 = 여유 ${(sc.contrib['여유']! * 100).round()} + 가까움 ${(sc.contrib['가까움']! * 100).round()}',
+            ),
+          reason(Icons.event_seat_rounded, '추정 ${r.occupiedText} · 혼잡도 ${r.ratioText} · ${r.estAtText}'),
+          if (others.isNotEmpty)
+            reason(
+              Icons.format_list_numbered_rounded,
+              '다른 후보: ${[for (final o in others) '${o.$1.name} ${o.$2.display}점'].join(' · ')} (점수를 낼 수 있는 상위 최대 3곳)',
+            ),
           const SizedBox(height: 8),
           Row(
             children: [

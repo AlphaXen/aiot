@@ -4,7 +4,8 @@ import 'package:aiot/shared/study.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Restaurant _r(String id, {int seats = 50, int occupied = 10, EnvReading? env}) {
+/// [occupied] = 센서 기반 추정 인원 (null 이면 데이터 없음)
+Restaurant _r(String id, {int seats = 50, int? occupied = 10, EnvReading? env}) {
   final base = RestaurantStore.instance.byId(id);
   return Restaurant(
     id: base.id,
@@ -17,10 +18,11 @@ Restaurant _r(String id, {int seats = 50, int occupied = 10, EnvReading? env}) {
     openHour: base.openHour,
     closeHour: base.closeHour,
     seats: seats,
-    occupied: occupied,
     menus: const [],
     hourly: const {},
-  )..env = env;
+  )
+    ..estCount = occupied
+    ..env = env;
 }
 
 const _quiet = EnvReading(noise: 38, co2: 650, temp: 22, hum: 50);
@@ -59,6 +61,28 @@ void main() {
     expect(c.hasSensors, isFalse);
     expect(c.factors.length, 1);
     expect(c.summary, contains('센서'));
+  });
+
+  test('추정 인원이 없으면 빈 좌석을 0으로 채우지 않고 빼고, 센서만으로 계산 (조용한 환경 → 100점)', () {
+    final c = StudyComfort.of(_r('faculty', occupied: null, env: _quiet));
+    expect(c.hasSeats, isFalse);
+    expect(c.emptySeats, isNull);
+    expect(c.factors.first.grade, Grade.unknown);
+    expect(c.score, 100); // 빈 좌석 0점을 넣었다면 75점
+    expect(c.blocker, isNull);
+  });
+
+  test('추정 인원도 센서도 없으면 데이터 없음 (비추천으로 판정하지 않음)', () {
+    final c = StudyComfort.of(_r('faculty', occupied: null));
+    expect(c.hasData, isFalse);
+    expect(c.level, StudyLevel.unknown);
+    expect(c.summary, contains('데이터 없음'));
+  });
+
+  test('CO₂ 1000 은 보통, 1001 은 나쁨 (초과만 이상)', () {
+    Grade co2(double v) => StudyComfort.of(_r('faculty', env: EnvReading(noise: 38, co2: v, temp: 22, hum: 50))).factors.firstWhere((f) => f.label == 'CO₂').grade;
+    expect(co2(1000), Grade.ok);
+    expect(co2(1001), Grade.bad);
   });
 
   test('순위: 비추천은 뒤로, 나머지는 점수 높은 순', () {

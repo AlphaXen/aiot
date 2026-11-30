@@ -102,13 +102,15 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('${r.occupied} / ${r.seats}석 (${(r.ratio * 100).round()}%)', style: TextStyle(fontSize: 13, color: t.text)),
+                          Text('${r.seatLine} · ${r.ratioText}', style: TextStyle(fontSize: 13, color: t.text)),
+                          if (r.estError != null)
+                            Text('정답 ${r.trueCount}명 · 오차 ${r.estError! > 0 ? '+' : ''}${r.estError}명', style: TextStyle(fontSize: 11.5, color: t.textMuted)),
                           const SizedBox(height: 4),
                           OccupancyBar(ratio: r.ratio, height: 6),
                         ],
                       ),
                     ),
-                    Text(r.waitMinutes == 0 ? '없음' : '${r.waitMinutes}분', style: TextStyle(color: t.text, fontSize: 13)),
+                    Text(r.waitText, style: TextStyle(color: t.text, fontSize: 13)),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -141,9 +143,10 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
     );
   }
 
-  /// 좌석 사용 수 수동 보정 (센서 오작동 · 행사 등)
+  /// 투입 인원(시뮬레이션 정답) 조정. 추정 인원을 직접 바꾸지 않는다 —
+  /// 센서룸 테스터가 이 인원으로 센서 값을 만들고, 서버가 그 센서 값으로 다시 추정한다.
   void _editDialog(BuildContext context, Restaurant r) {
-    var value = r.occupied.toDouble();
+    var value = (r.trueCount ?? 0).toDouble();
     showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -155,7 +158,7 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
               children: [
                 RestaurantAvatar(restaurant: r, size: 36),
                 const SizedBox(width: 12),
-                Text('${r.name} 혼잡도 보정'),
+                Text('${r.name} 투입 인원(시뮬레이션) 조정'),
               ],
             ),
             content: SizedBox(
@@ -165,7 +168,8 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '센서 오작동이나 행사 등으로 값이 맞지 않을 때 인원을 직접 맞춥니다. 서버에 저장되어 사용자 앱과 센서룸 테스터에도 바로 반영됩니다.',
+                    '센서룸 테스터의 투입 인원(시뮬레이션 정답)을 바꿉니다. 앱이 보여 주는 추정 인원은 센서 값이 따라 바뀐 뒤(약 30초) 서버가 다시 계산합니다. '
+                    '지금 추정: ${r.occupiedText}${r.rangeText.isEmpty ? '' : ' (${r.rangeText})'}',
                     style: TextStyle(color: t.textMuted, fontSize: 13),
                   ),
                   const SizedBox(height: 20),
@@ -199,10 +203,10 @@ class _RestaurantsPageState extends State<RestaurantsPage> {
                 onPressed: () async {
                   final messenger = ScaffoldMessenger.of(context);
                   Navigator.pop(context);
-                  final err = await RestaurantStore.instance.setOccupied(r, value.round());
+                  final err = await RestaurantStore.instance.setTrueCount(r, value.round());
                   messenger.showSnackBar(
                     SnackBar(
-                      content: Text(err == null ? '${r.name} 인원을 ${value.round()}명으로 맞췄어요 (${level.label})' : '저장하지 못했어요 · $err'),
+                      content: Text(err == null ? '${r.name} 투입 인원을 ${value.round()}명으로 바꿨어요 · 추정은 센서가 따라오면 갱신돼요' : '저장하지 못했어요 · $err'),
                       behavior: SnackBarBehavior.floating,
                       width: 420,
                     ),
@@ -266,7 +270,7 @@ class _RestaurantCard extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                '${(r.ratio * 100).round()}%',
+                r.ratioText,
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: t.text),
               ),
             ],
@@ -275,7 +279,7 @@ class _RestaurantCard extends StatelessWidget {
           OccupancyBar(ratio: r.ratio, height: 10),
           const SizedBox(height: 8),
           Text(
-            '${r.occupied}/${r.seats}석 · 대기 ${r.waitMinutes == 0 ? '없음' : '약 ${r.waitMinutes}분'}',
+            '${r.seatLine} · 대기 ${r.waitText}${r.estError == null ? '' : ' · 정답 ${r.trueCount} · 오차 ${r.estError! > 0 ? '+' : ''}${r.estError}'}',
             style: TextStyle(fontSize: 12.5, color: t.textMuted),
           ),
         ],

@@ -31,7 +31,8 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: store,
       builder: (context, _) {
         final list = [...store.restaurants];
-        if (_sort == _Sort.relaxed) list.sort((a, b) => a.ratio.compareTo(b.ratio));
+        // 여유순: 추정이 없는 식당(데이터 없음)은 맨 뒤
+        if (_sort == _Sort.relaxed) list.sort((a, b) => (a.ratio ?? 2).compareTo(b.ratio ?? 2));
         return RefreshIndicator(
           onRefresh: store.refresh,
           child: ListView(
@@ -446,12 +447,12 @@ class RestaurantCard extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          '좌석 ${r.occupied}/${r.seats}',
+                          r.hasEstimate ? '추정 ${r.occupied}/${r.seats}석' : '데이터 없음',
                           style: TextStyle(fontSize: 12, color: context.subtle, fontWeight: FontWeight.w600),
                         ),
                         const Spacer(),
                         Text(
-                          open ? (r.waitMinutes == 0 ? '바로 입장' : '대기 약 ${r.waitMinutes}분') : '영업 종료',
+                          !open ? '영업 종료' : (r.waitMinutes == null ? '대기 –' : r.waitMinutes == 0 ? '바로 입장' : '대기 약 ${r.waitMinutes}분'),
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: open ? context.fg : context.subtle),
                         ),
                       ],
