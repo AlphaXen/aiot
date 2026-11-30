@@ -41,7 +41,6 @@ class _StatsPageState extends State<StatsPage> {
           description: a.statsError ??
               (a.statsLoaded
                   ? '센서룸 서버의 입실 기록 · 1분 단위 인원 기록으로 집계 (1분마다 갱신) · 이용률은 센서 기반 추정 인원 기준'
-                    '${a.hasLiveHourly ? '' : ' · 시간대별 이용률은 기록이 쌓이기 전까지 예시 패턴(합성 데이터) 표시'}'
                   : '서버에서 통계를 불러오는 중…'),
           actions: [
             OutlinedButton.icon(
@@ -87,7 +86,7 @@ class _StatsPageState extends State<StatsPage> {
           ),
           right: Panel(
             title: '시간대별 평균 이용률 (추정)',
-            subtitle: '$selectedName · 막대 색 = 혼잡도 단계${a.hasLiveHourly ? '' : ' · 예시 패턴(합성)'}',
+            subtitle: '$selectedName · 막대 색 = 혼잡도 단계',
             child: BarChart(
               values: [for (final h in hours) hourly[h]! * 100],
               labels: [for (final h in hours) '$h'],
@@ -178,7 +177,7 @@ class _EstimatePanel extends StatelessWidget {
 
     return Panel(
       title: '인원 추정 성능 (최근 24시간)',
-      subtitle: '1분 표본 중 정답(테스터 투입 인원)과 센서 기반 추정이 모두 있는 같은 행으로 비교 · 기준선 = 식당 평균 인원으로 늘 찍기 · 합성 데이터',
+      subtitle: '1분 표본 중 정답(테스터 투입 인원)과 센서 기반 추정이 모두 있는 같은 행으로 비교 · 기준선 = 식당 평균 인원으로 늘 찍기',
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
       child: eval == null
           ? Text('서버에서 추정 성능을 받지 못했어요 (데이터 없음)', style: TextStyle(color: t.textMuted))
@@ -209,7 +208,7 @@ class _RuleLogPanel extends StatelessWidget {
     final srv = AiotServer.instance;
     return Panel(
       title: '자동화 규칙 로그',
-      subtitle: '규칙 결과가 바뀐 시점 · 최근 20건 · 알림은 메시지만 (학생식당 습도 환기만 실제 서보 제어)',
+      subtitle: '규칙 결과가 바뀐 시점 · 최근 20건',
       child: entries.isEmpty
           ? Text('아직 기록이 없어요 (발동 없음도 1분마다 서버에 기록됩니다)', style: TextStyle(color: t.textMuted))
           : Column(
