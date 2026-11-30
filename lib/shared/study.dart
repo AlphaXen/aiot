@@ -69,13 +69,13 @@ class StudyFactor {
 /// 점수(0~100) = 소음 40% + 빈 좌석 25% + CO₂ 20% + 온도 10% + 습도 5%
 /// - 없는 항목(추정 인원 없음 · 센서 없음)은 0점으로 넣지 않고 빼고, 남은 비중을 합 1로 다시 맞춘다 (CLAUDE.md 규칙 3)
 /// - 빈 좌석은 서버의 센서 기반 추정 인원으로 계산한다 (테스터 입력 인원이 아님)
-/// - 소음: 40 dB 이하(도서관) 만점 → 70 dB 이상 0점
+/// - 소음: 50 dB 이하 만점 → 80 dB 이상 0점. 55 이하 조용 · 65 이하 보통 · 75 이하 시끄러움 (thresholds.dart)
 /// - 빈 좌석: 사용률 30% 이하 만점 → 90% 이상 0점, 정원 초과 0점
 /// - CO₂: 800 ppm 이하 만점 → 2000 ppm 이상 0점 (1000 넘으면 졸림 · 집중력 저하)
 /// - 온도: 20~24 °C 만점, 벗어난 1 °C마다 25점 감점
 /// - 습도: 40~60 % 만점, 벗어난 1 %마다 5점 감점
 /// 80점↑ 매우 쾌적 · 65점↑ 쾌적 · 45점↑ 보통 · 그 아래 비추천.
-/// 소음 65 dB 이상(시끄러운 식당)이거나 빈 좌석이 없으면 점수와 관계없이 비추천.
+/// 소음 75 dB 초과(붐비는 식당)이거나 빈 좌석이 없으면 점수와 관계없이 비추천.
 class StudyComfort {
   StudyComfort._(this.restaurant, this.score, this.level, this.factors, this.hasSensors, this.blocker);
 
@@ -146,7 +146,7 @@ class StudyComfort {
     final parts = <String, (double, double)>{
       if (seatScore != null) 'seat': (seatScore, 0.25),
       if (env != null) ...{
-        'noise': (_lin(env.noise, 40, 70), 0.40),
+        'noise': (_lin(env.noise, kNoiseScoreBestDb, kNoiseScoreWorstDb), 0.40),
         'co2': (_lin(env.co2, 800, 2000), 0.20),
         'temp': (_band(env.temp, 20, 24, 25), 0.10),
         'hum': (_band(env.hum, 40, 60, 5), 0.05),
@@ -161,12 +161,12 @@ class StudyComfort {
         StudyFactor(
           '소음',
           '${env.noise.toStringAsFixed(0)} dB',
-          env.noise <= 45 ? Grade.good : (env.noise <= 55 ? Grade.ok : Grade.bad),
-          env.noise <= 45
-              ? '도서관처럼 조용해요'
-              : env.noise <= 55
+          env.noise <= kNoiseQuietMaxDb ? Grade.good : (env.noise <= kNoiseNormalMaxDb ? Grade.ok : Grade.bad),
+          env.noise <= kNoiseQuietMaxDb
+              ? '조용해요'
+              : env.noise <= kNoiseNormalMaxDb
               ? '대화 소리가 조금 있어요'
-              : env.noise < 65
+              : !isTooNoisyToStudy(env.noise)
               ? '꽤 시끄러워요 · 이어폰 추천'
               : '너무 시끄러워요',
         ),
@@ -195,7 +195,7 @@ class StudyComfort {
     String? blocker;
     if (empty == 0) {
       blocker = '빈 좌석이 없어요 (추정)';
-    } else if (env != null && env.noise >= 65) {
+    } else if (env != null && isTooNoisyToStudy(env.noise)) {
       blocker = '너무 시끄러워서 공부하기 어려워요 (${env.noise.toStringAsFixed(0)} dB)';
     }
     final level = parts.isEmpty ? StudyLevel.unknown : (blocker != null ? StudyLevel.poor : _levelOf(score));

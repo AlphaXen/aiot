@@ -349,7 +349,7 @@ class _Criteria extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const rows = [
-      (Icons.volume_down_rounded, '소음 40%', '40 dB 이하(도서관)면 만점, 70 dB 이상 0점 · 65 dB 넘으면 비추천'),
+      (Icons.volume_down_rounded, '소음 40%', '50 dB 이하면 만점, 80 dB 이상 0점 · 55 이하 조용 · 65 이하 보통 · 75 dB 넘으면 비추천'),
       (Icons.event_seat_outlined, '빈 좌석 25%', '좌석 사용률 30% 이하면 만점, 90% 이상 0점'),
       (Icons.air_rounded, 'CO₂ 20%', '800 ppm 이하면 만점 · 1000 ppm 넘으면 졸리고 집중력이 떨어져요'),
       (Icons.thermostat_rounded, '온도 10% · 습도 5%', '20~24 °C, 습도 40~60 %가 가장 쾌적해요'),

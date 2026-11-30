@@ -36,9 +36,16 @@ void main() {
     expect(c.summary, contains('조용'));
   });
 
-  test('65 dB 이상이면 다른 조건이 좋아도 비추천', () {
+  test('소음 경계: 75 dB 는 시끄러움(비추천 아님), 75.1 dB 부터 비추천 · 55 조용 · 65 보통', () {
+    Grade g(double db) => StudyComfort.of(_r('faculty', env: EnvReading(noise: db, co2: 600, temp: 22, hum: 50))).factors.firstWhere((f) => f.label == '소음').grade;
+    expect((g(55), g(55.1), g(65), g(65.1)), (Grade.good, Grade.ok, Grade.ok, Grade.bad));
+    expect(StudyComfort.of(_r('faculty', env: const EnvReading(noise: 75, co2: 600, temp: 22, hum: 50))).blocker, isNull);
+    expect(StudyComfort.of(_r('faculty', env: const EnvReading(noise: 75.1, co2: 600, temp: 22, hum: 50))).blocker, contains('시끄러워'));
+  });
+
+  test('75 dB 초과면 다른 조건이 좋아도 비추천', () {
     final c = StudyComfort.of(
-      _r('student', seats: 60, occupied: 6, env: const EnvReading(noise: 72, co2: 600, temp: 22, hum: 50)),
+      _r('student', seats: 60, occupied: 6, env: const EnvReading(noise: 78, co2: 600, temp: 22, hum: 50)),
     );
     expect(c.level, StudyLevel.poor);
     expect(c.blocker, contains('시끄러워'));
