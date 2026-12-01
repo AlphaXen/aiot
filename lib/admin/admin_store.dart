@@ -56,8 +56,11 @@ enum DeviceKind {
 }
 
 class Device {
-  const Device(this.restaurant, this.kind, {required this.online, required this.status, this.lastSeen, this.alert = false});
+  const Device(this.restaurant, this.kind, {required this.roomId, required this.online, required this.status, this.lastSeen, this.alert = false});
   final Restaurant restaurant;
+
+  /// 서버 room_id (서버에 아직 없으면 식당 id)
+  final String roomId;
   final DeviceKind kind;
   final bool online;
 
@@ -69,6 +72,9 @@ class Device {
   final bool alert;
 
   String get name => '${restaurant.name} ${kind.label}';
+
+  /// 장치 ID (room_id + 장치 종류)
+  String get id => '$roomId-${kind.name}';
 }
 
 /// 대시보드 '확인 필요' 항목
@@ -335,10 +341,12 @@ class AdminStore extends ChangeNotifier {
   List<Device> devicesOf(Restaurant r) {
     final room = _srv.byRestaurant(r.id);
     final env = r.env;
+    final roomId = room?.id ?? r.id;
     return [
       Device(
         r,
         DeviceKind.counter,
+        roomId: roomId,
         online: serverOnline,
         status: '${r.occupiedText} / ${r.seats}명 (추정)',
         lastSeen: lastPeopleAt(r) ?? room?.updatedAt?.toLocal(),
@@ -346,6 +354,7 @@ class AdminStore extends ChangeNotifier {
       Device(
         r,
         DeviceKind.env,
+        roomId: roomId,
         online: envOnline(r),
         status: env == null
             ? '값 없음'
@@ -353,10 +362,11 @@ class AdminStore extends ChangeNotifier {
                   '${r.envManual.isEmpty ? '' : ' (고정 ${r.envManual.length})'}',
         lastSeen: r.envAt?.toLocal(),
       ),
-      Device(r, DeviceKind.vent, online: serverOnline, status: room?.vent == true ? '가동 중' : '꺼짐', lastSeen: room?.updatedAt?.toLocal()),
+      Device(r, DeviceKind.vent, roomId: roomId, online: serverOnline, status: room?.vent == true ? '가동 중' : '꺼짐', lastSeen: room?.updatedAt?.toLocal()),
       Device(
         r,
         DeviceKind.rf,
+        roomId: roomId,
         online: serverOnline,
         status: room?.planted == true ? '의심 신호 ${room!.freqMhz?.toStringAsFixed(1) ?? ''} MHz' : '정상',
         alert: room?.planted == true,

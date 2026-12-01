@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../shared/aiot_server.dart';
 import '../../shared/restaurant.dart';
@@ -110,49 +111,58 @@ class _SensorsPageState extends State<SensorsPage> {
         Panel(
           padding: EdgeInsets.zero,
           child: HScroll(
-            minWidth: 1000,
+            minWidth: 1280,
             child: AdminTable(
-              columns: const ['장치', '식당', '종류', '연결', '현재 값', '마지막 신호', ''],
-              flex: const [20, 10, 12, 10, 26, 10, 12],
+              // SmartThings 장치 목록과 같은 항목: Device Label · Device ID · Location · Hub · Room · Type · Exec · Battery · Status · Last Updated
+              columns: const ['장치 이름', '장치 ID', '위치', '허브', '방', '종류', '실행', '배터리', '상태', '마지막 업데이트'],
+              flex: const [22, 20, 9, 10, 10, 10, 6, 6, 8, 13],
               emptyText: '조건에 맞는 장치가 없습니다',
               rows: [
                 for (final d in list)
                   [
                     Row(
                       children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: (d.alert ? AdminTokens.critical : AdminTokens.accent).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(d.kind.icon, size: 18, color: d.alert ? AdminTokens.critical : AdminTokens.accent),
-                        ),
-                        const SizedBox(width: 10),
                         Flexible(
-                          child: Text(
-                            d.name,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: t.text),
+                          child: Tooltip(
+                            message: '현재 값: ${d.status}',
+                            child: Text(
+                              d.name,
+                              style: TextStyle(fontWeight: FontWeight.w700, color: d.alert ? AdminTokens.critical : AdminTokens.accent),
+                            ),
                           ),
+                        ),
+                        ?_action(context, d),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(d.id, style: TextStyle(color: t.textSub, fontSize: 13), overflow: TextOverflow.ellipsis),
+                        ),
+                        IconButton(
+                          tooltip: '장치 ID 복사',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 16,
+                          color: AdminTokens.accent,
+                          icon: const Icon(Icons.copy_rounded),
+                          onPressed: () async {
+                            await Clipboard.setData(ClipboardData(text: d.id));
+                            if (context.mounted) toast(context, '장치 ID를 복사했어요');
+                          },
                         ),
                       ],
                     ),
-                    Text(d.restaurant.name, style: TextStyle(color: t.textSub, fontSize: 13)),
+                    Text(d.restaurant.name, style: TextStyle(color: AdminTokens.accent, fontSize: 13)),
+                    Text('센서룸 서버', style: TextStyle(color: AdminTokens.accent, fontSize: 13)),
+                    Text(d.restaurant.place, style: TextStyle(color: t.textSub, fontSize: 13)),
                     Text(d.kind.label, style: TextStyle(color: t.textSub, fontSize: 13)),
-                    d.online
-                        ? const StatusBadge(label: '연결됨', color: AdminTokens.good, icon: Icons.check_circle_rounded)
-                        : const StatusBadge(label: '신호 없음', color: AdminTokens.critical, icon: Icons.cancel_rounded),
+                    Text('Cloud', style: TextStyle(color: t.textSub, fontSize: 13)),
+                    Text('-', style: TextStyle(color: t.textMuted, fontSize: 13)),
                     Text(
-                      d.status,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: d.alert ? AdminTokens.critical : t.text,
-                        fontWeight: d.alert ? FontWeight.w700 : FontWeight.w500,
-                      ),
+                      d.online ? 'ONLINE' : 'OFFLINE',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: d.online ? t.text : AdminTokens.critical),
                     ),
-                    Text(d.lastSeen == null ? '-' : timeAgo(d.lastSeen!), style: TextStyle(color: t.textMuted, fontSize: 13)),
-                    Row(mainAxisSize: MainAxisSize.min, children: [?_action(context, d)]),
+                    Text(d.lastSeen == null ? '-' : _dateTime(d.lastSeen!), style: TextStyle(color: t.textSub, fontSize: 13)),
                   ],
               ],
             ),
@@ -162,20 +172,37 @@ class _SensorsPageState extends State<SensorsPage> {
     );
   }
 
+  /// SmartThings와 같은 표기: 2026. 11. 30. 오전 4:01
+  static String _dateTime(DateTime d) {
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    return '${d.year}. ${d.month}. ${d.day}. ${d.hour < 12 ? '오전' : '오후'} $h:${d.minute.toString().padLeft(2, '0')}';
+  }
+
   Widget? _action(BuildContext context, Device d) {
     final srv = AiotServer.instance;
     switch (d.kind) {
       case DeviceKind.vent:
         final on = srv.byRestaurant(d.restaurant.id)?.vent == true;
-        return TextButton(
+        return IconButton(
+          tooltip: on ? '환기 끄기' : '환기 켜기',
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          color: on ? AdminTokens.good : AdminTokens.accent,
+          icon: Icon(on ? Icons.toggle_on_rounded : Icons.toggle_off_outlined),
           onPressed: () async {
             final err = await srv.setVent(d.restaurant.id, !on);
             if (context.mounted) toast(context, err ?? '${d.restaurant.name} 환기 장치를 ${on ? '껐어요' : '켰어요'}');
           },
-          child: Text(on ? '끄기' : '켜기'),
         );
       case DeviceKind.env:
-        return TextButton(onPressed: () => _envDialog(context, d.restaurant), child: const Text('값 조절'));
+        return IconButton(
+          tooltip: '값 조절',
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          color: AdminTokens.accent,
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => _envDialog(context, d.restaurant),
+        );
       case DeviceKind.counter:
       case DeviceKind.rf:
         return null;
