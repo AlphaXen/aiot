@@ -302,7 +302,7 @@ class _TopBar extends StatelessWidget {
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      '본캠퍼스',
+                      '아산캠퍼스',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontWeight: FontWeight.w600, color: t.text),
