@@ -305,9 +305,7 @@ class _ResultSheet extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           // 이유는 점수의 최대 기여 항목에서 만든다 (문장 하드코딩 금지 — 가중치가 바뀌면 이유도 바뀜)
-          if (store.fixedRecommendId != null)
-            reason(Icons.push_pin_rounded, '관리자가 고정한 추천이에요 (점수로 고르지 않음)')
-          else if (sc != null)
+          if (store.fixedRecommendId == null && sc != null)
             reason(
               Icons.auto_awesome,
               '${sc.reason} · 점수 ${sc.display}점 = 여유 ${(sc.contrib['여유']! * 100).round()} + 가까움 ${(sc.contrib['가까움']! * 100).round()}',
